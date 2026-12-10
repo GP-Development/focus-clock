@@ -4,7 +4,7 @@ Every external dependency is declared **once** in the root `Cargo.toml` (`[works
 referenced by member crates with `dep.workspace = true`. Adding or bumping one requires updating this file
 (and, for anything touching I/O, parsing, or the OS, a note in [SECURITY.md](SECURITY.md)).
 
-Versions below are the resolved versions in `Cargo.lock` (354 packages in total, including transitive).
+Versions below are the resolved versions in `Cargo.lock` (353 packages in total, including transitive).
 
 ## Direct dependencies
 
@@ -18,8 +18,7 @@ Versions below are the resolved versions in `Cargo.lock` (354 packages in total,
 | wgpu | 30.0.2 | renderer | GPU API (DX12 on Windows). **Pinned to 30**: egui-wgpu 0.38 requires `wgpu ^30`, although crates.io's newest wgpu is 31. Do not bump alone. |
 | winit | 0.30.13 | (transitive) | Windowing, via eframe. |
 | naga | 30.0.2 | renderer (dev) | Validates `background.wgsl` in tests, incl. the uniform struct size, with no GPU. |
-| chrono | 0.4.45 | core only | Calendar maths. See advisory note below. |
-| chrono-tz | 0.10.4 | core only | IANA zones / DST. See advisory note below. |
+| jiff | 1.1.1 | core only | Time zones, DST, calendar maths ([ADR-0005](decisions/0005-use-jiff-for-time-zones.md)). Features: `std`, `tz-system`, `tzdb-bundle-always` only. Transitive: jiff-core, jiff-tzdb 1.0.0 (bundled IANA data), windows-link 0.2.1 (Windows zone lookup), portable-atomic. |
 | iana-time-zone | 0.1.65 | platform | Reads the OS time zone name. |
 | glam | 0.34.3 | ascii | Small vector maths for the orbit scene. |
 | serde | 1.0.230 | config | Config (de)serialisation. |
@@ -28,17 +27,20 @@ Versions below are the resolved versions in `Cargo.lock` (354 packages in total,
 | tempfile | 3.27.0 | config (dev) | Isolated temp dirs in store tests. |
 
 ### Deliberately not used
+- **chrono / chrono-tz**: replaced by jiff on 2026-12-10 (both flagged unmaintained, RUSTSEC-2026-0543/0555). See ADR-0005.
 - **bytemuck**: its derives emit `unsafe`; the workspace forbids `unsafe_code`. The 128-byte uniform is serialised with safe `f32::to_ne_bytes`.
 - **windows / windows-rs**: not needed yet. Deferred to the milestone that needs real Win32 calls (see [WINDOWS_INTEGRATION.md](WINDOWS_INTEGRATION.md)); it will be confined to `focus-platform`.
 - Any networking, HTTP, telemetry, or auto-update crate (product rule: fully offline).
 
-## Advisory status (cargo-audit / cargo-deny, run 2026-12-10)
-- 0 vulnerabilities.
-- 2 *informational* "unmaintained" warnings: `chrono` (RUSTSEC-2026-0543) and `chrono-tz` (RUSTSEC-2026-0555).
-  Accepted for now, contained inside `focus-core` only, ignored in `deny.toml` with reasons. Decision and
-  exit plan (jiff as the likely replacement, review before M3): [ADR-0005](decisions/0005-chrono-unmaintained-containment.md).
-  **This is a judgement call that the project owner should confirm.**
-- `cargo deny check`: advisories ok, bans ok, licenses ok, sources ok (duplicate-version warnings are transitive and informational).
+## Advisory status (cargo-audit / cargo-deny, run 2026-12-10 after the jiff migration)
+- `cargo audit`: **0 vulnerabilities, 0 warnings** (353 packages scanned).
+- `cargo deny check`: advisories ok, bans ok, licenses ok, sources ok. **No advisory ignores** in `deny.toml`
+  (duplicate-version warnings are transitive and informational).
+- History: before the jiff switch there were 2 informational *unmaintained* warnings (chrono, chrono-tz); see ADR-0005.
+
+## Tz-data freshness (new responsibility)
+The IANA database is embedded via `jiff-tzdb`, so rule changes arrive only through new `jiff-tzdb` releases.
+Before each release: `cargo update -p jiff-tzdb`, rebuild, run tests. `cargo audit` does not report stale tz data.
 
 ## Bundled assets (not crates)
 | File | SHA-256 |

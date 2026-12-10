@@ -80,7 +80,7 @@ pub fn resolve_config_dir(os: Os, env: &dyn Fn(&str) -> Option<OsString>) -> Opt
 
 /// The OS's IANA time-zone name (e.g. `Europe/London`) if it can be determined and looks sane.
 ///
-/// Used for display only; the clock itself follows the OS offset via `chrono::Local`.
+/// Used for display only; the clock itself follows the OS zone via jiff's `TimeZone::system()`.
 #[must_use]
 pub fn system_timezone_name() -> Option<String> {
     iana_time_zone::get_timezone()

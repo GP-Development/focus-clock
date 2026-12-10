@@ -15,7 +15,7 @@ testable without depending on the real date. Frame counts and frame deltas are u
   and `monotonic()` (never goes backwards, not affected by clock changes).
 * Production uses `SystemTimeSource`; tests use `ManualTimeSource` that can be set/advanced deterministically.
 * Display values (digits, date, day/year progress) derive from **wall-clock UTC** converted through a `ClockZone`
-  (system-local via `chrono::Local`, or an IANA zone via `chrono-tz`).
+  (system-local via `jiff::tz::TimeZone::system()`, or an IANA zone via the bundled tz database; originally chrono, see ADR-0005).
 * Day/year progress is `elapsed / length` where both are measured in **real elapsed time between local midnights**
   (so a DST day is 23 h or 25 h long, and the bar still goes 0 → 100 %).
 * Elapsed durations (stopwatch) use `monotonic()`; countdown timers store an absolute **deadline** (UTC instant +
@@ -24,8 +24,8 @@ testable without depending on the real date. Frame counts and frame deltas are u
 
 ## Alternatives
 
-1. Call `chrono::Local::now()` directly everywhere — untestable, rejected.
-2. Use `std::time::SystemTime` and handle zones manually — reinvents chrono-tz.
+1. Call the system clock directly everywhere — untestable, rejected.
+2. Use `std::time::SystemTime` and handle zones manually — reinvents a tz library.
 3. A global mockable clock (static) — hidden state, parallel-test hazards; dependency injection chosen instead.
 
 ## Consequences

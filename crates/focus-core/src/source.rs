@@ -5,9 +5,9 @@
 
 use std::fmt::Debug;
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::Timestamp;
 
 /// A source of wall-clock and monotonic time.
 ///
@@ -17,7 +17,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 ///   it is the correct basis for measuring elapsed time. Its origin is arbitrary but fixed per source.
 pub trait TimeSource: Send + Sync + Debug {
     /// Current wall-clock time in UTC.
-    fn now_utc(&self) -> DateTime<Utc>;
+    fn now_utc(&self) -> Timestamp;
     /// Time elapsed on a monotonic clock since an arbitrary fixed origin.
     fn monotonic(&self) -> Duration;
 }
@@ -45,13 +45,27 @@ impl Default for SystemTimeSource {
 }
 
 impl TimeSource for SystemTimeSource {
-    fn now_utc(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now_utc(&self) -> Timestamp {
+        system_now()
     }
 
     fn monotonic(&self) -> Duration {
         self.origin.elapsed()
     }
+}
+
+/// The system wall clock as a [`Timestamp`], **without panicking**.
+///
+/// `Timestamp::now()` panics when the OS clock holds a value outside jiff's range (years ±9999). A user (or a
+/// broken RTC) can set the clock that far, and a clock app must keep running, so out-of-range values saturate
+/// to the nearest representable instant instead.
+fn system_now() -> Timestamp {
+    let now = SystemTime::now();
+    Timestamp::try_from(now).unwrap_or(if now >= UNIX_EPOCH {
+        Timestamp::MAX
+    } else {
+        Timestamp::MIN
+    })
 }
 
 /// A fully controllable clock for deterministic tests.
@@ -62,14 +76,14 @@ pub struct ManualTimeSource {
 
 #[derive(Debug, Clone, Copy)]
 struct ManualState {
-    utc: DateTime<Utc>,
+    utc: Timestamp,
     mono: Duration,
 }
 
 impl ManualTimeSource {
     /// Creates a manual clock reading `utc`, with the monotonic clock at zero.
     #[must_use]
-    pub fn new(utc: DateTime<Utc>) -> Self {
+    pub fn new(utc: Timestamp) -> Self {
         Self {
             state: Mutex::new(ManualState {
                 utc,
@@ -85,7 +99,7 @@ impl ManualTimeSource {
     }
 
     /// Simulates the wall clock being changed by the user or NTP: the monotonic clock does **not** move.
-    pub fn set_utc(&self, utc: DateTime<Utc>) {
+    pub fn set_utc(&self, utc: Timestamp) {
         self.with_state(|s| s.utc = utc);
     }
 
@@ -93,15 +107,16 @@ impl ManualTimeSource {
     pub fn advance(&self, by: Duration) {
         self.with_state(|s| {
             s.mono += by;
-            if let Ok(delta) = TimeDelta::from_std(by) {
-                s.utc += delta;
+            // On overflow the wall clock simply stays put (the monotonic clock has still advanced).
+            if let Ok(next) = s.utc.checked_add(by) {
+                s.utc = next;
             }
         });
     }
 }
 
 impl TimeSource for ManualTimeSource {
-    fn now_utc(&self) -> DateTime<Utc> {
+    fn now_utc(&self) -> Timestamp {
         self.with_state(|s| s.utc)
     }
 
@@ -113,10 +128,10 @@ impl TimeSource for ManualTimeSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use jiff::SignedDuration;
 
-    fn t0() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()
+    fn t0() -> Timestamp {
+        "2026-01-01T00:00:00Z".parse().unwrap()
     }
 
     #[test]
@@ -124,16 +139,36 @@ mod tests {
         let src = ManualTimeSource::new(t0());
         src.advance(Duration::from_millis(1500));
         assert_eq!(src.monotonic(), Duration::from_millis(1500));
-        assert_eq!(src.now_utc(), t0() + TimeDelta::milliseconds(1500));
+        assert_eq!(
+            src.now_utc(),
+            t0().checked_add(SignedDuration::from_millis(1500)).unwrap()
+        );
     }
 
     #[test]
     fn set_utc_does_not_move_monotonic() {
         let src = ManualTimeSource::new(t0());
         src.advance(Duration::from_secs(10));
-        src.set_utc(t0() + TimeDelta::days(3));
+        src.set_utc(t0().checked_add(SignedDuration::from_hours(72)).unwrap());
         assert_eq!(src.monotonic(), Duration::from_secs(10));
-        assert_eq!(src.now_utc(), t0() + TimeDelta::days(3));
+        assert_eq!(
+            src.now_utc(),
+            t0().checked_add(SignedDuration::from_hours(72)).unwrap()
+        );
+    }
+
+    #[test]
+    fn advance_past_the_representable_range_does_not_panic() {
+        let src = ManualTimeSource::new(Timestamp::MAX);
+        src.advance(Duration::from_secs(1));
+        assert_eq!(src.now_utc(), Timestamp::MAX);
+        assert_eq!(src.monotonic(), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn system_wall_clock_is_after_2020_and_does_not_panic() {
+        let now = SystemTimeSource::new().now_utc();
+        assert!(now > "2020-01-01T00:00:00Z".parse::<Timestamp>().unwrap());
     }
 
     #[test]

@@ -30,8 +30,9 @@ Windows type-check from Linux (catches `cfg(windows)` mistakes; does not link or
 | Area (brief requirement) | Where | Status |
 |---|---|---|
 | Clock accuracy / formatting | `focus-core` unit tests (12/24 h, midnight, noon, ms) | [IMPL] |
-| Time-zone conversion | `focus-core` (UTC↔Europe/London, Asia/Kolkata +05:30, Australia/Lord_Howe 30-min DST) | [IMPL] |
-| DST transitions | `focus-core` (New York 23 h/25 h days, Havana midnight gap, ambiguity at fall-back) | [IMPL] |
+| Time-zone conversion | `focus-core` (UTC↔Europe/London, Asia/Kolkata +05:30, Australia/Lord_Howe 30-min DST, Europe/Dublin DST flag) | [IMPL] |
+| DST transitions | `focus-core` (New York 23 h/25 h days, Havana midnight gap, ambiguity at fall-back, Samoa skipped day) | [IMPL] |
+| Time robustness | `focus-core` (unknown/hostile zone names rejected; instants at `Timestamp::MIN/MAX` and before 1970; clock saturation instead of panic) | [IMPL] |
 | Next-tick scheduling | `focus-core` | [IMPL] |
 | Configuration validation | `focus-config` unit tests (clamp, NaN, enums) | [IMPL] |
 | Persistence, corruption recovery, atomic save | `focus-config/tests/store.rs` | [IMPL] |

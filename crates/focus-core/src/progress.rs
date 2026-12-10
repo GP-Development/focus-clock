@@ -3,11 +3,14 @@
 //! A local day runs from one local midnight to the next. On DST days that is 23 h or 25 h of real
 //! time, so progress is computed from actual instants, never from "24 hours" or the wall-clock
 //! reading. If local midnight does not exist (DST gap at 00:00, e.g. Cuba) the period starts at the
-//! first valid local time after the gap.
+//! first valid local time after the gap — jiff's `Date::to_zoned_datetime` implements exactly that rule, and
+//! picks the *earlier* instant when midnight occurs twice (fall-back overlap at 00:00).
 
 use std::time::Duration;
 
-use chrono::{DateTime, Datelike, LocalResult, NaiveDate, TimeDelta, TimeZone, Utc};
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 
 /// How far through a calendar period (day/year) we are.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -26,9 +29,9 @@ impl Progress {
     /// Progress of `now` within `[start, end)`; `now` is clamped into the interval.
     /// A zero/negative-length interval reports 0 %.
     #[must_use]
-    pub fn between(start: DateTime<Utc>, end: DateTime<Utc>, now: DateTime<Utc>) -> Self {
-        let length = to_std(end - start);
-        let elapsed = to_std(now - start).min(length);
+    pub fn between(start: Timestamp, end: Timestamp, now: Timestamp) -> Self {
+        let length = to_std(end.duration_since(start));
+        let elapsed = to_std(now.duration_since(start)).min(length);
         let remaining = length - elapsed;
         let fraction = if length.is_zero() {
             0.0
@@ -44,60 +47,48 @@ impl Progress {
     }
 }
 
-fn to_std(delta: TimeDelta) -> Duration {
-    delta.to_std().unwrap_or(Duration::ZERO)
+/// Negative spans (never expected) become zero rather than panicking or wrapping.
+fn to_std(delta: jiff::SignedDuration) -> Duration {
+    Duration::try_from(delta).unwrap_or(Duration::ZERO)
 }
 
 /// First valid instant of local `date` in `tz` (local midnight, or just after a DST gap).
 ///
-/// Returns `None` only if no valid local time exists for the whole date (e.g. Samoa skipping
-/// 2011-12-30); callers then fall back to the next date.
-pub(crate) fn first_instant_of_local_date<Z: TimeZone>(
-    tz: &Z,
-    date: NaiveDate,
-) -> Option<DateTime<Utc>> {
-    let midnight = date.and_hms_opt(0, 0, 0)?;
-    // 15-minute steps cover every real-world gap size (the largest practical gaps are 1–2 h).
-    for step in 0..(24 * 4) {
-        let candidate = midnight + TimeDelta::minutes(15 * step);
-        match tz.from_local_datetime(&candidate) {
-            LocalResult::Single(dt) => return Some(dt.with_timezone(&Utc)),
-            // Fall-back overlap: the earlier of the two instants is the true start.
-            LocalResult::Ambiguous(earliest, _) => return Some(earliest.with_timezone(&Utc)),
-            LocalResult::None => {}
-        }
-    }
-    None
+/// Returns `None` only if the instant is not representable (dates at the extreme ends of jiff's range);
+/// callers then report an empty period instead of guessing.
+pub(crate) fn first_instant_of_local_date(tz: &TimeZone, date: Date) -> Option<Timestamp> {
+    date.to_zoned_datetime(tz.clone())
+        .ok()
+        .map(|z| z.timestamp())
 }
 
 /// Progress of `now` through the local calendar day containing it.
-pub(crate) fn day_progress<Z: TimeZone>(tz: &Z, now: DateTime<Utc>) -> Progress {
-    let local_date = now.with_timezone(tz).date_naive();
-    period_progress(tz, now, local_date, local_date.succ_opt())
+pub(crate) fn day_progress(tz: &TimeZone, now: Timestamp) -> Progress {
+    let local_date = now.to_zoned_datetime(tz.clone()).date();
+    period_progress(tz, now, Some(local_date), local_date.tomorrow().ok())
 }
 
 /// Progress of `now` through the local calendar year containing it.
-pub(crate) fn year_progress<Z: TimeZone>(tz: &Z, now: DateTime<Utc>) -> Progress {
-    let year = now.with_timezone(tz).year();
-    let start = NaiveDate::from_ymd_opt(year, 1, 1);
-    let end = NaiveDate::from_ymd_opt(year + 1, 1, 1);
-    match start {
-        Some(s) => period_progress(tz, now, s, end),
-        None => Progress::between(now, now, now),
-    }
+pub(crate) fn year_progress(tz: &TimeZone, now: Timestamp) -> Progress {
+    let year = now.to_zoned_datetime(tz.clone()).year();
+    let start = Date::new(year, 1, 1).ok();
+    let end = year
+        .checked_add(1)
+        .and_then(|next| Date::new(next, 1, 1).ok());
+    period_progress(tz, now, start, end)
 }
 
-fn period_progress<Z: TimeZone>(
-    tz: &Z,
-    now: DateTime<Utc>,
-    start_date: NaiveDate,
-    end_date: Option<NaiveDate>,
+fn period_progress(
+    tz: &TimeZone,
+    now: Timestamp,
+    start_date: Option<Date>,
+    end_date: Option<Date>,
 ) -> Progress {
-    let start = first_instant_of_local_date(tz, start_date);
+    let start = start_date.and_then(|d| first_instant_of_local_date(tz, d));
     let end = end_date.and_then(|d| first_instant_of_local_date(tz, d));
     match (start, end) {
         (Some(s), Some(e)) if e > s => Progress::between(s, e, now),
-        // Degenerate zone data: report an empty period (0 %) rather than guess.
+        // Degenerate zone data or range edge: report an empty period (0 %) rather than guess.
         _ => Progress::between(now, now, now),
     }
 }
@@ -105,10 +96,17 @@ fn period_progress<Z: TimeZone>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono_tz::{America::New_York, Tz};
 
-    fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap()
+    fn utc(y: i16, mo: i8, d: i8, h: i8, mi: i8) -> Timestamp {
+        jiff::civil::date(y, mo, d)
+            .at(h, mi, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap()
+            .timestamp()
+    }
+
+    fn zone(name: &str) -> TimeZone {
+        TimeZone::get(name).unwrap()
     }
 
     fn hours(p: &Progress) -> f64 {
@@ -118,7 +116,7 @@ mod tests {
     #[test]
     fn ordinary_day_is_24_hours_and_halfway_at_noon() {
         // 2026-06-15 12:00 EDT = 16:00Z
-        let p = day_progress(&New_York, utc(2026, 6, 15, 16, 0));
+        let p = day_progress(&zone("America/New_York"), utc(2026, 6, 15, 16, 0));
         assert!((hours(&p) - 24.0).abs() < 1e-9);
         assert!((p.fraction - 0.5).abs() < 1e-9);
         assert_eq!(p.elapsed + p.remaining, p.length);
@@ -126,13 +124,13 @@ mod tests {
 
     #[test]
     fn spring_forward_day_is_23_hours() {
-        let p = day_progress(&New_York, utc(2026, 3, 8, 12, 0));
+        let p = day_progress(&zone("America/New_York"), utc(2026, 3, 8, 12, 0));
         assert!((hours(&p) - 23.0).abs() < 1e-9, "got {}", hours(&p));
     }
 
     #[test]
     fn fall_back_day_is_25_hours() {
-        let p = day_progress(&New_York, utc(2026, 11, 1, 12, 0));
+        let p = day_progress(&zone("America/New_York"), utc(2026, 11, 1, 12, 0));
         assert!((hours(&p) - 25.0).abs() < 1e-9, "got {}", hours(&p));
     }
 
@@ -140,8 +138,8 @@ mod tests {
     fn progress_is_continuous_across_the_fall_back_overlap() {
         // 01:30 occurs twice on 2026-11-01 in New York:
         // 01:30 EDT = 05:30Z (first occurrence), 01:30 EST = 06:30Z (second occurrence).
-        let first = day_progress(&New_York, utc(2026, 11, 1, 5, 30));
-        let second = day_progress(&New_York, utc(2026, 11, 1, 6, 30));
+        let first = day_progress(&zone("America/New_York"), utc(2026, 11, 1, 5, 30));
+        let second = day_progress(&zone("America/New_York"), utc(2026, 11, 1, 6, 30));
         assert!(second.fraction > first.fraction);
         let gap = second.elapsed - first.elapsed;
         assert_eq!(gap, Duration::from_secs(3600));
@@ -150,7 +148,7 @@ mod tests {
     #[test]
     fn midnight_gap_starts_day_at_first_valid_time() {
         // Cuba springs forward at 00:00 → 01:00 on 2026-03-08, so that local day has 23 h.
-        let havana: Tz = "America/Havana".parse().unwrap();
+        let havana = zone("America/Havana");
         let p = day_progress(&havana, utc(2026, 3, 8, 12, 0));
         assert!((hours(&p) - 23.0).abs() < 1e-9, "got {}", hours(&p));
         // At 05:00Z the day has just begun (01:00 CDT).
@@ -160,17 +158,38 @@ mod tests {
 
     #[test]
     fn year_progress_handles_leap_years() {
-        let p2028 = year_progress(&chrono::Utc, utc(2028, 7, 1, 12, 0));
+        let p2028 = year_progress(&TimeZone::UTC, utc(2028, 7, 1, 12, 0));
         assert!((hours(&p2028) - 366.0 * 24.0).abs() < 1e-6);
-        let p2026 = year_progress(&chrono::Utc, utc(2026, 7, 1, 12, 0));
+        let p2026 = year_progress(&TimeZone::UTC, utc(2026, 7, 1, 12, 0));
         assert!((hours(&p2026) - 365.0 * 24.0).abs() < 1e-6);
     }
 
     #[test]
     fn year_progress_at_new_year_is_zero() {
-        let p = year_progress(&chrono::Utc, utc(2027, 1, 1, 0, 0));
+        let p = year_progress(&TimeZone::UTC, utc(2027, 1, 1, 0, 0));
         assert_eq!(p.elapsed, Duration::ZERO);
         assert!(p.fraction.abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn skipped_calendar_day_does_not_panic_and_stays_in_range() {
+        // Samoa skipped 2011-12-30 entirely (UTC-10 -> UTC+14). The day has no instants of its own.
+        let apia = zone("Pacific/Apia");
+        for (d, h) in [(29, 12), (30, 12), (31, 0), (31, 12)] {
+            let p = day_progress(&apia, utc(2011, 12, d, h, 0));
+            assert!((0.0..=1.0).contains(&p.fraction), "{d} {h}: {}", p.fraction);
+            assert_eq!(p.elapsed + p.remaining, p.length);
+        }
+    }
+
+    #[test]
+    fn extreme_instants_do_not_panic() {
+        for ts in [Timestamp::MIN, Timestamp::MAX, Timestamp::UNIX_EPOCH] {
+            let p = year_progress(&zone("America/New_York"), ts);
+            assert!((0.0..=1.0).contains(&p.fraction));
+            let d = day_progress(&TimeZone::UTC, ts);
+            assert!((0.0..=1.0).contains(&d.fraction));
+        }
     }
 
     #[test]

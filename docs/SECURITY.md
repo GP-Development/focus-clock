@@ -64,8 +64,10 @@ device directly. A plugin system requires a dedicated threat-model update and AD
 | Font obtained from upstream JetBrains Mono v2.304 release over HTTPS; licence copied; SHA-256 recorded | ✔ |
 | Config loader: size cap, validation, quarantine, atomic save, absolute-path check — unit/integration tested | ✔ |
 | No network crates added; `cargo tree` inspected for network-capable direct dependencies | ✔ (none direct; transitive wasm/web crates are target-gated and not compiled on Windows) |
-| `cargo audit` (2026-12-10, 354 packages) | 0 vulnerabilities; 2 informational *unmaintained* warnings (chrono RUSTSEC-2026-0543, chrono-tz RUSTSEC-2026-0555) → accepted & contained, ADR-0005 — **owner to confirm** |
-| `cargo deny check` (v0.22.3, 2026-12-10) | advisories ok, bans ok, licenses ok, sources ok. First run failed `bans` on path-only workspace deps (false positive); fixed with `allow-wildcard-paths = true`. Duplicate transitive versions are warnings only |
+| `cargo audit` (2026-12-10, before jiff switch, 354 packages) | 0 vulnerabilities; 2 informational *unmaintained* warnings (chrono RUSTSEC-2026-0543, chrono-tz RUSTSEC-2026-0555) |
+| Migrated chrono/chrono-tz → jiff (ADR-0005) | Owner-requested. Reviewed new deps (jiff, jiff-tzdb, windows-link: licences OK; jiff has `unsafe` incl. one Windows FFI call — noted, our code still `forbid(unsafe_code)`). Hostile zone names return `None`; OS clock out of range saturates instead of panicking (both unit-tested). Removed both advisory ignores from `deny.toml` |
+| `cargo audit` (2026-12-10, after jiff switch, 353 packages) | **0 vulnerabilities, 0 warnings** |
+| `cargo deny check` (v0.22.3, 2026-12-10, after jiff switch, no advisory ignores) | advisories ok, bans ok, licenses ok, sources ok. First run failed `bans` on path-only workspace deps (false positive); fixed with `allow-wildcard-paths = true`. Duplicate transitive versions are warnings only |
 | Runtime check | App ran under Xvfb with software Vulkan; no network sockets are opened by the code (no network crates). Not yet checked with a Windows firewall/Procmon |
 
 ## 7. Reporting

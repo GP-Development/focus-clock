@@ -8,12 +8,8 @@ targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
 [advisories]
 version = 2
 yanked = "deny"
-ignore = [
-    # chrono / chrono-tz are flagged unmaintained (informational, no vulnerability). Accepted and contained in
-    # focus-core; see docs/decisions/0005-chrono-unmaintained-containment.md. REVIEW BEFORE MILESTONE M3.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; ADR-0005, review by M3" },
-    { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained; ADR-0005, review by M3" },
-]
+# No advisories are ignored. (chrono/chrono-tz RUSTSEC-2026-0543/0555 were ignored until ADR-0005 migrated to jiff.)
+ignore = []
 
 [licenses]
 version = 2

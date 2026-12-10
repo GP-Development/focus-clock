@@ -5,23 +5,25 @@
 ### `focus-core`
 
 ```text
-trait TimeSource: Send + Sync { fn now_utc(&self) -> DateTime<Utc>; fn monotonic(&self) -> Duration; }
-SystemTimeSource                         production: chrono::Utc::now + std::time::Instant
+trait TimeSource: Send + Sync { fn now_utc(&self) -> jiff::Timestamp; fn monotonic(&self) -> Duration; }
+SystemTimeSource                         production: SystemTime (saturating, never panics) + std::time::Instant
 ManualTimeSource                         tests: set_utc(), advance(Duration) — moves both clocks coherently
 
-enum ClockZone { System, Iana(chrono_tz::Tz) }
+enum ClockZone { System, Iana(jiff::tz::TimeZone) }   // ClockZone::iana("Europe/London") -> Option; unknown names -> None
 
 ClockEngine { source: Arc<dyn TimeSource>, zone: ClockZone }
   snapshot()                    -> ClockSnapshot
   time_until_next_tick(Tick)    -> Duration   // until displayed digits change (Tick::{Second, Minute, Millis})
 
 ClockSnapshot {
-  utc: DateTime<Utc>, local: DateTime<FixedOffset>,
+  utc: jiff::Timestamp, local: jiff::ZonedDateTime,
   offset_seconds: i32, is_dst: bool, zone_label: String,   // "Europe/London" / "UTC+01:00"
   day: Progress, year: Progress, iso_week: u32, day_of_year: u32, days_in_year: u32,
 }
 Progress { fraction: f64 (0..=1), elapsed: Duration, remaining: Duration, length: Duration }
 ```
+
+`is_dst` is the tz database's own DST flag (correct for Ireland and Lord Howe; ADR-0005).
 
 Properties (tested): `elapsed + remaining == length`; fraction monotonic within a day; length is 23/24/25 h on DST days;
 local midnight inside a DST gap resolves to the first valid instant after the gap.

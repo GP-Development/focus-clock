@@ -6,20 +6,33 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, Offset, TimeZone, Timelike, Utc};
-use chrono_tz::Tz;
+use jiff::Timestamp;
+use jiff::ZonedDateTime;
+use jiff::tz::TimeZone;
 
 use crate::format::{DateParts, TimeFormat, TimeParts, format_date, format_offset, format_time};
 use crate::progress::{Progress, day_progress, year_progress};
 use crate::source::TimeSource;
 
 /// Which time zone a clock displays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClockZone {
-    /// The operating system's current local zone (follows system changes while running).
+    /// The operating system's current local zone. jiff caches the OS zone for up to 5 minutes, so a system
+    /// zone change made while the app runs is picked up within that window.
     System,
     /// A named IANA zone, independent of the OS setting. Used for world clocks and for deterministic tests.
-    Iana(Tz),
+    Iana(TimeZone),
+}
+
+impl ClockZone {
+    /// Looks up an IANA zone (e.g. `"Europe/London"`) in the bundled tz database.
+    ///
+    /// Returns `None` for unknown names, so untrusted input (a config file, say) can never panic or pick a
+    /// zone silently.
+    #[must_use]
+    pub fn iana(name: &str) -> Option<Self> {
+        TimeZone::get(name).ok().map(Self::Iana)
+    }
 }
 
 /// Granularity at which the displayed digits change.
@@ -39,16 +52,16 @@ const TICK_SLACK: Duration = Duration::from_millis(2);
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClockSnapshot {
     /// The instant in UTC.
-    pub utc: DateTime<Utc>,
+    pub utc: Timestamp,
     /// The instant in the display zone.
-    pub local: DateTime<FixedOffset>,
+    pub local: ZonedDateTime,
     /// Offset of the display zone from UTC, in seconds (east positive).
     pub offset_seconds: i32,
     /// Human readable zone label (IANA name, or the label set via [`ClockEngine::set_system_zone_name`]).
     pub zone_label: String,
     /// `UTC+HH:MM` text for [`offset_seconds`](Self::offset_seconds).
     pub offset_label: String,
-    /// Whether daylight-saving time appears to be in effect (see [`is_dst`]).
+    /// Whether daylight-saving time is in effect, as flagged by the tz database (see [`is_dst`]).
     pub is_dst: bool,
     /// Progress through the local calendar day (DST-aware real length).
     pub day: Progress,
@@ -63,18 +76,18 @@ pub struct ClockSnapshot {
 }
 
 impl ClockSnapshot {
-    /// Local time of day split into display parts. (UI code uses these accessors instead of chrono types so the
+    /// Local time of day split into display parts. (UI code uses these accessors instead of jiff types so the
     /// date-time library stays an implementation detail of this crate — see ADR-0005.)
     #[must_use]
     pub fn time_parts(&self, fmt: TimeFormat) -> TimeParts {
-        format_time(&self.local, fmt)
+        format_time(self.local.time(), fmt)
     }
 
     /// UTC time of day as `HH:MM:SS` parts (24-hour, with seconds).
     #[must_use]
     pub fn utc_time_parts(&self) -> TimeParts {
         format_time(
-            &self.utc.fixed_offset(),
+            self.utc.to_zoned_datetime(TimeZone::UTC).time(),
             TimeFormat {
                 hour12: false,
                 seconds: true,
@@ -86,14 +99,15 @@ impl ClockSnapshot {
     /// Local calendar date split into display parts.
     #[must_use]
     pub fn date_parts(&self) -> DateParts {
-        format_date(&self.local)
+        format_date(self.local.date())
     }
 
     /// Fraction `0.0..1.0` of the current second that has elapsed (drives sub-second visual effects).
     #[must_use]
     pub fn second_fraction(&self) -> f32 {
-        f32::from(u16::try_from(self.utc.nanosecond().min(999_999_999) / 1_000_000).unwrap_or(999))
-            / 1000.0
+        // `rem_euclid` keeps this correct for instants before 1970, where jiff's sub-second part is negative.
+        let ms = self.utc.as_nanosecond().rem_euclid(1_000_000_000) / 1_000_000;
+        f32::from(u16::try_from(ms).unwrap_or(999)) / 1000.0
     }
 }
 
@@ -123,8 +137,8 @@ impl ClockEngine {
 
     /// The configured display zone.
     #[must_use]
-    pub fn zone(&self) -> ClockZone {
-        self.zone
+    pub fn zone(&self) -> &ClockZone {
+        &self.zone
     }
 
     /// The underlying time source.
@@ -141,16 +155,16 @@ impl ClockEngine {
 
     /// Snapshot of an arbitrary instant (used by tests and by future "what time is it there" features).
     #[must_use]
-    pub fn snapshot_at(&self, utc: DateTime<Utc>) -> ClockSnapshot {
-        match self.zone {
+    pub fn snapshot_at(&self, utc: Timestamp) -> ClockSnapshot {
+        match &self.zone {
             ClockZone::System => build(
-                &Local,
+                &TimeZone::system(),
                 utc,
                 self.system_zone_name
                     .clone()
                     .unwrap_or_else(|| "LOCAL".to_owned()),
             ),
-            ClockZone::Iana(tz) => build(&tz, utc, tz.name().to_owned()),
+            ClockZone::Iana(tz) => build(tz, utc, tz.iana_name().unwrap_or("UTC").to_owned()),
         }
     }
 
@@ -164,83 +178,77 @@ impl ClockEngine {
     }
 }
 
-fn until_next_boundary(now: DateTime<Utc>, tick: Tick) -> Duration {
-    let period_ns: i64 = match tick {
+fn until_next_boundary(now: Timestamp, tick: Tick) -> Duration {
+    let period_ns: i128 = match tick {
         Tick::Second => 1_000_000_000,
         Tick::Minute => 60_000_000_000,
     };
-    let sub_second_ns = i64::from(now.nanosecond().min(999_999_999));
-    let into_period = match tick {
-        Tick::Second => sub_second_ns,
-        Tick::Minute => i64::from(now.second().min(59)) * 1_000_000_000 + sub_second_ns,
-    };
+    // Position inside the current period. `rem_euclid` is correct for pre-1970 instants too.
+    let into_period = now.as_nanosecond().rem_euclid(period_ns);
     let remaining = u64::try_from(period_ns - into_period).unwrap_or(0);
     Duration::from_nanos(remaining) + TICK_SLACK
 }
 
-fn build<Z: TimeZone>(tz: &Z, utc: DateTime<Utc>, zone_label: String) -> ClockSnapshot {
-    let local = utc.with_timezone(tz).fixed_offset();
-    let offset_seconds = local.offset().local_minus_utc();
-    let year = local.year();
+fn build(tz: &TimeZone, utc: Timestamp, zone_label: String) -> ClockSnapshot {
+    let local = utc.to_zoned_datetime(tz.clone());
+    let date = local.date();
     ClockSnapshot {
         utc,
-        local,
-        offset_seconds,
+        offset_seconds: local.offset().seconds(),
         zone_label,
-        offset_label: format_offset(offset_seconds),
-        is_dst: is_dst(tz, year, offset_seconds),
+        offset_label: format_offset(local.offset().seconds()),
+        is_dst: is_dst(tz, utc),
         day: day_progress(tz, utc),
         year: year_progress(tz, utc),
-        iso_week: local.iso_week().week(),
-        day_of_year: local.ordinal(),
-        days_in_year: days_in_year(year),
+        iso_week: u32::try_from(date.iso_week_date().week()).unwrap_or(1),
+        day_of_year: u32::try_from(local.day_of_year()).unwrap_or(1),
+        days_in_year: u32::try_from(date.days_in_year()).unwrap_or(365),
+        local,
     }
 }
 
-/// Heuristic DST detection: the zone is "in DST" when its current offset exceeds the *smaller* of
-/// its 1 January and 1 July offsets that year. Correct for all current zones with ordinary DST
-/// (including Lord Howe's 30-minute shift and southern-hemisphere zones). Zones with "negative DST"
-/// (Ireland) are reported inverted; this is display-only and documented in DATA_MODEL.md.
-fn is_dst<Z: TimeZone>(tz: &Z, year: i32, current_offset: i32) -> bool {
-    let offset_at = |month: u32| -> Option<i32> {
-        let date = NaiveDate::from_ymd_opt(year, month, 1)?.and_hms_opt(12, 0, 0)?;
-        Some(tz.offset_from_utc_datetime(&date).fix().local_minus_utc())
-    };
-    match (offset_at(1), offset_at(7)) {
-        (Some(jan), Some(jul)) => jan != jul && current_offset > jan.min(jul),
-        _ => false,
-    }
-}
-
-fn days_in_year(year: i32) -> u32 {
-    match (
-        NaiveDate::from_ymd_opt(year, 1, 1),
-        NaiveDate::from_ymd_opt(year + 1, 1, 1),
-    ) {
-        (Some(a), Some(b)) => u32::try_from((b - a).num_days()).unwrap_or(365),
-        _ => 365,
-    }
+/// Whether the tz database flags `tz` as being in daylight-saving time at `at`.
+///
+/// This reads the database's own DST flag, so it is correct for every zone with ordinary DST — including Lord
+/// Howe's 30-minute shift and southern-hemisphere zones — with no guessing from January/July offsets.
+/// Display-only. See DATA_MODEL.md for the Ireland ("negative DST") note.
+fn is_dst(tz: &TimeZone, at: Timestamp) -> bool {
+    tz.to_offset_info(at).dst().is_dst()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::source::ManualTimeSource;
-    use chrono::TimeDelta;
-    use chrono_tz::{America::New_York, Asia::Kolkata, Australia::Lord_Howe, Europe::London};
+    use jiff::SignedDuration;
 
-    fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(y, mo, d, h, mi, s).unwrap()
+    fn utc(y: i16, mo: i8, d: i8, h: i8, mi: i8, s: i8) -> Timestamp {
+        jiff::civil::date(y, mo, d)
+            .at(h, mi, s, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap()
+            .timestamp()
     }
 
-    fn engine(zone: Tz, at: DateTime<Utc>) -> (ClockEngine, Arc<ManualTimeSource>) {
+    /// `ts` plus `ms` milliseconds.
+    fn plus_ms(ts: Timestamp, ms: i64) -> Timestamp {
+        ts.checked_add(SignedDuration::from_millis(ms)).unwrap()
+    }
+
+    fn engine(zone: &str, at: Timestamp) -> (ClockEngine, Arc<ManualTimeSource>) {
         let src = Arc::new(ManualTimeSource::new(at));
-        (ClockEngine::new(src.clone(), ClockZone::Iana(zone)), src)
+        let zone = ClockZone::iana(zone).expect("known IANA zone");
+        (ClockEngine::new(src.clone(), zone), src)
     }
+
+    const LONDON: &str = "Europe/London";
+    const NEW_YORK: &str = "America/New_York";
+    const KOLKATA: &str = "Asia/Kolkata";
+    const LORD_HOWE: &str = "Australia/Lord_Howe";
 
     #[test]
     fn snapshot_converts_to_zone() {
-        let (e, _) = engine(London, utc(2026, 7, 1, 12, 0, 0));
+        let (e, _) = engine(LONDON, utc(2026, 7, 1, 12, 0, 0));
         let s = e.snapshot();
         assert_eq!(s.offset_seconds, 3600); // BST
         assert_eq!(s.local.hour(), 13);
@@ -251,7 +259,7 @@ mod tests {
 
     #[test]
     fn winter_is_not_dst() {
-        let (e, _) = engine(London, utc(2026, 1, 15, 12, 0, 0));
+        let (e, _) = engine(LONDON, utc(2026, 1, 15, 12, 0, 0));
         let s = e.snapshot();
         assert_eq!(s.offset_seconds, 0);
         assert!(!s.is_dst);
@@ -259,7 +267,7 @@ mod tests {
 
     #[test]
     fn half_hour_zone() {
-        let (e, _) = engine(Kolkata, utc(2026, 1, 1, 0, 0, 0));
+        let (e, _) = engine(KOLKATA, utc(2026, 1, 1, 0, 0, 0));
         let s = e.snapshot();
         assert_eq!(s.offset_seconds, 19_800);
         assert_eq!((s.local.hour(), s.local.minute()), (5, 30));
@@ -269,7 +277,7 @@ mod tests {
 
     #[test]
     fn lord_howe_has_thirty_minute_dst() {
-        let (e, _) = engine(Lord_Howe, utc(2026, 1, 15, 0, 0, 0));
+        let (e, _) = engine(LORD_HOWE, utc(2026, 1, 15, 0, 0, 0));
         let summer = e.snapshot();
         assert_eq!(summer.offset_seconds, 39_600); // +11:00
         assert!(summer.is_dst);
@@ -280,7 +288,7 @@ mod tests {
 
     #[test]
     fn day_progress_tracks_the_time_source() {
-        let (e, src) = engine(New_York, utc(2026, 6, 15, 4, 0, 0)); // 00:00 EDT
+        let (e, src) = engine(NEW_YORK, utc(2026, 6, 15, 4, 0, 0)); // 00:00 EDT
         assert!(e.snapshot().day.fraction.abs() < 1e-9);
         src.advance(Duration::from_secs(6 * 3600));
         assert!((e.snapshot().day.fraction - 0.25).abs() < 1e-9);
@@ -288,7 +296,7 @@ mod tests {
 
     #[test]
     fn wall_clock_jump_changes_display_but_not_monotonic() {
-        let (e, src) = engine(London, utc(2026, 6, 15, 0, 0, 0));
+        let (e, src) = engine(LONDON, utc(2026, 6, 15, 0, 0, 0));
         let mono_before = src.monotonic();
         src.set_utc(utc(2026, 6, 16, 12, 0, 0));
         assert_eq!(e.snapshot().local.day(), 16);
@@ -296,11 +304,8 @@ mod tests {
     }
 
     #[test]
-    fn display_accessors_hide_chrono_types() {
-        let (e, _) = engine(
-            London,
-            utc(2026, 7, 1, 23, 59, 58) + TimeDelta::milliseconds(250),
-        );
+    fn display_accessors_hide_library_types() {
+        let (e, _) = engine(LONDON, plus_ms(utc(2026, 7, 1, 23, 59, 58), 250));
         let s = e.snapshot();
         let t = s.time_parts(TimeFormat::default());
         assert_eq!((t.hours.as_str(), t.minutes.as_str()), ("00", "59")); // BST: 23:59Z = 00:59 next day
@@ -310,8 +315,49 @@ mod tests {
     }
 
     #[test]
+    fn unknown_zone_names_are_rejected_not_guessed() {
+        assert!(ClockZone::iana("Mars/Olympus_Mons").is_none());
+        assert!(ClockZone::iana("").is_none());
+        assert!(ClockZone::iana("../../etc/passwd").is_none());
+        assert!(ClockZone::iana("Europe/London").is_some());
+    }
+
+    #[test]
+    fn pre_1970_instants_tick_and_fraction_correctly() {
+        // 1969-12-31T23:59:59.750Z: jiff stores a negative sub-second part here.
+        let at = plus_ms(utc(1969, 12, 31, 23, 59, 59), 750);
+        let (e, _) = engine(LONDON, at);
+        assert_eq!(
+            e.time_until_next_tick(Tick::Second),
+            Duration::from_millis(250) + TICK_SLACK
+        );
+        assert!((e.snapshot().second_fraction() - 0.75).abs() < 1e-6);
+    }
+
+    #[test]
+    fn extreme_instants_do_not_panic() {
+        for ts in [Timestamp::MIN, Timestamp::MAX] {
+            let (e, _) = engine(NEW_YORK, ts);
+            let s = e.snapshot();
+            assert!((0.0..=1.0).contains(&s.day.fraction));
+            let _ = e.time_until_next_tick(Tick::Minute);
+        }
+    }
+
+    #[test]
+    fn ireland_is_not_reported_inverted() {
+        // The previous January/July heuristic reported Ireland's DST inverted ("negative DST" in the tz
+        // database). Reading the database's own flag fixes that; pinned here so a tzdb change is noticed.
+        let (e, _) = engine("Europe/Dublin", utc(2026, 7, 1, 12, 0, 0));
+        let summer = e.snapshot();
+        let winter = e.snapshot_at(utc(2026, 1, 15, 12, 0, 0));
+        assert_eq!((summer.offset_seconds, summer.is_dst), (3600, true));
+        assert_eq!((winter.offset_seconds, winter.is_dst), (0, false));
+    }
+
+    #[test]
     fn calendar_fields() {
-        let (e, _) = engine(London, utc(2028, 12, 31, 12, 0, 0));
+        let (e, _) = engine(LONDON, utc(2028, 12, 31, 12, 0, 0));
         let s = e.snapshot();
         assert_eq!(s.day_of_year, 366);
         assert_eq!(s.days_in_year, 366);
@@ -325,8 +371,8 @@ mod tests {
 
     #[test]
     fn next_tick_second() {
-        let at = utc(2026, 1, 1, 0, 0, 7) + TimeDelta::milliseconds(250);
-        let (e, _) = engine(London, at);
+        let at = plus_ms(utc(2026, 1, 1, 0, 0, 7), 250);
+        let (e, _) = engine(LONDON, at);
         assert_eq!(
             e.time_until_next_tick(Tick::Second),
             Duration::from_millis(750) + TICK_SLACK
@@ -335,7 +381,7 @@ mod tests {
 
     #[test]
     fn next_tick_minute() {
-        let (e, _) = engine(London, utc(2026, 1, 1, 0, 0, 45));
+        let (e, _) = engine(LONDON, utc(2026, 1, 1, 0, 0, 45));
         assert_eq!(
             e.time_until_next_tick(Tick::Minute),
             Duration::from_secs(15) + TICK_SLACK
@@ -344,7 +390,7 @@ mod tests {
 
     #[test]
     fn next_tick_is_never_zero_on_the_boundary() {
-        let (e, _) = engine(London, utc(2026, 1, 1, 0, 0, 0));
+        let (e, _) = engine(LONDON, utc(2026, 1, 1, 0, 0, 0));
         assert!(e.time_until_next_tick(Tick::Second) >= Duration::from_secs(1));
     }
 
@@ -357,7 +403,7 @@ mod tests {
         e.set_system_zone_name(Some("Test/Zone".into()));
         let s = e.snapshot();
         assert_eq!(s.zone_label, "Test/Zone");
-        assert_eq!(s.local.with_timezone(&Utc), s.utc);
+        assert_eq!(s.local.timestamp(), s.utc);
         assert!((0.0..=1.0).contains(&s.day.fraction));
     }
 }

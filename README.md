@@ -32,8 +32,8 @@ second, and never a drain on the machine. No accounts, no network, no telemetry,
 | `Ctrl+Q` | Quit | double-click | Toggle fullscreen |
 
 ## Tech stack
-Rust (stable, edition 2024) · egui/eframe 0.38 · wgpu 30 (DX12 on Windows) · WGSL · chrono/chrono-tz (contained
-in `focus-core`) · TOML config. Full rationale: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
+Rust (stable, edition 2024) · egui/eframe 0.38 · wgpu 30 (DX12 on Windows) · WGSL · jiff (time zones, bundled IANA
+database, contained in `focus-core`) · TOML config. Full rationale: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
 
 ## Run it
 Windows 11 (the target platform), with Rust installed via rustup and the MSVC build tools:
@@ -84,7 +84,7 @@ and `cargo deny`. Details and the dated security log: [docs/SECURITY.md](docs/SE
 
 ## Verification status
 Honest summary (details in [CLAUDE.md](CLAUDE.md)):
-- **Passed:** fmt, clippy `-D warnings`, 129 tests, cargo-audit (0 vulnerabilities), cargo-deny, release build on Linux, `cargo check` for `x86_64-pc-windows-gnu`.
+- **Passed:** fmt, clippy `-D warnings`, 137 tests, cargo-audit (0 vulnerabilities, 0 warnings), cargo-deny, release build on Linux, `cargo check` for `x86_64-pc-windows-gnu`.
 - **Run for real** under Xvfb with software Vulkan (lavapipe): rendering, settings overlay, HUD, profile switching.
 - **Not verified:** Windows runtime, DX12 backend, MSVC link, real-GPU performance, true fullscreen (needs a window manager).
 

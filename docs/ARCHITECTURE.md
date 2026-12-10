@@ -49,7 +49,7 @@ Arrows mean "depends on". There are no cycles; lower rows know nothing about hig
         ├─────────────────────────┘                             │
         ├───────────────────────────────────────────────────────┤
         ├──► focus-renderer                                     │
-        └──► focus-ascii                                  (chrono, chrono-tz)
+        └──► focus-ascii                                  (jiff)
 ```
 
 Hard rules (enforced by review; see CLAUDE.md):

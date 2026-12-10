@@ -6,7 +6,7 @@
 //! Boundaries (ARCHITECTURE.md §3):
 //! * Reads a [`focus_core::ClockSnapshot`] and a [`RenderInfo`]; never reads the clock itself.
 //! * Performs **no file or OS I/O**; all side effects are returned as [`UiAction`]s for the shell to execute.
-//! * Does not depend on `chrono`; date-time details stay inside `focus-core` (ADR-0005).
+//! * Does not depend on the date-time library (jiff); its details stay inside `focus-core` (ADR-0005).
 //! * GPU work is delegated to `focus-renderer` paint callbacks.
 //!
 //! Entry points: [`install`] once at start-up, then [`Dashboard::show`] every frame.
