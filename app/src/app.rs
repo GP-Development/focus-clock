@@ -11,8 +11,9 @@ use egui::epaint::ClippedShape;
 use egui::{Context, FullOutput, Shape, ViewportCommand};
 use focus_config::{AppConfig, AppState, ConfigStore, HourFormat, Theme, ThemeCatalog, TomlStore};
 use focus_core::{
-    ClockEngine, ClockWatch, ClockZone, FocusEngine, FocusSettings, FocusStats, JumpKind, Outcome,
-    Stopwatch, SystemTimeSource, Tick, TimeFormat, TimerSet, WorldClock, WorldSpec,
+    ClockEngine, ClockWatch, ClockZone, FocusEngine, FocusSettings, FocusStats, JumpKind, Observer,
+    Outcome, SkyReport, Stopwatch, SystemTimeSource, Tick, TimeFormat, TimerSet, WorldClock,
+    WorldSpec,
 };
 use focus_renderer::{PostFrame, PostParams};
 use focus_ui::{Dashboard, FrameContext, Page, RenderInfo, UiAction};
@@ -481,6 +482,27 @@ impl FocusClockApp {
     }
 }
 
+impl FocusClockApp {
+    /// The SKY page's data, or `None` when no valid location is configured (ADR-0012).
+    fn sky_report(&self, clock: &focus_core::ClockSnapshot) -> Option<SkyReport> {
+        let loc = &self.dashboard.config().location;
+        if !loc.enabled {
+            return None;
+        }
+        let observer = Observer::new(&loc.name, loc.latitude, loc.longitude)?;
+        let cfg = &self.dashboard.config().clock;
+        SkyReport::compute(
+            clock,
+            &observer,
+            TimeFormat {
+                hour12: matches!(cfg.hour_format, HourFormat::H12),
+                seconds: false,
+                millis: false,
+            },
+        )
+    }
+}
+
 impl eframe::App for FocusClockApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -510,6 +532,12 @@ impl eframe::App for FocusClockApp {
         } else {
             Vec::new()
         };
+        // Sun/moon maths only runs while the SKY page is on screen and a (manually entered) location is set.
+        let sky_report = if self.dashboard.page() == Page::Sky {
+            self.sky_report(&clock)
+        } else {
+            None
+        };
         let focus_cfg = self.focus_settings();
         let focus_view = self.focus.view(now, &focus_cfg);
         // The history walk only happens while the numbers are on screen.
@@ -528,6 +556,7 @@ impl eframe::App for FocusClockApp {
                 timers: &timer_views,
                 stopwatch: &stopwatch_view,
                 world: &world_rows,
+                sky: sky_report.as_ref(),
                 focus: &focus_view,
                 focus_stats: &focus_stats,
             },

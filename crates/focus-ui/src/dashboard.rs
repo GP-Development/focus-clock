@@ -4,8 +4,8 @@ use egui::{Context, Id, Key, LayerId, Modifiers, Order, Rect, Sense, Ui};
 use focus_ascii::{OrbitScene, Ramp};
 use focus_config::{AppConfig, LayoutMode, NormRect, PanelId, RampId, Theme};
 use focus_core::{
-    ClockSnapshot, FocusCommand, FocusPhase, FocusStats, FocusStatus, FocusView, StopwatchView,
-    TimerCommand, TimerStatus, TimerView, WorldRow,
+    ClockSnapshot, FocusCommand, FocusPhase, FocusStats, FocusStatus, FocusView, SkyReport,
+    StopwatchView, TimerCommand, TimerStatus, TimerView, WorldRow,
 };
 use focus_renderer::{EffectColors, EffectParams, Pass, paint_callback};
 
@@ -16,6 +16,7 @@ use crate::page::Page;
 use crate::panels::clock::{self, ClockView};
 use crate::panels::focus::{self as focus_panel, FocusPanelView};
 use crate::panels::settings::{self, SettingsView};
+use crate::panels::sky::{self as sky_panel, SkyView};
 use crate::panels::status::{self, StatusView};
 use crate::panels::stopwatch::{self as sw_panel, StopwatchPanelView};
 use crate::panels::timers::{self as timers_panel, TimersState, TimersView};
@@ -38,6 +39,8 @@ pub struct FrameContext<'a> {
     pub stopwatch: &'a StopwatchView,
     /// World-clock rows (only filled while [`Dashboard::page`] is [`Page::World`]).
     pub world: &'a [WorldRow],
+    /// Sun/moon report (only filled while [`Dashboard::page`] is [`Page::Sky`] and a location is configured).
+    pub sky: Option<&'a SkyReport>,
     /// Focus-mode engine state for this frame.
     pub focus: &'a FocusView,
     /// Focus statistics (only filled while [`Dashboard::page`] is [`Page::Focus`]; default otherwise).
@@ -472,7 +475,7 @@ impl Dashboard {
                     self.zen = !self.zen;
                 }
             }
-            Page::Clock | Page::World => {}
+            Page::Clock | Page::World | Page::Sky => {}
         }
         if press(Modifiers::NONE, Key::S) {
             self.settings_open = !self.settings_open;
@@ -860,6 +863,16 @@ impl Dashboard {
                     seconds: self.config.clock.show_seconds,
                 },
             ),
+            Page::Sky => sky_panel::draw(
+                ui,
+                l.center,
+                &SkyView {
+                    report: fc.sky,
+                    location_enabled: self.config.location.enabled,
+                    colors: &c,
+                    unit: u,
+                },
+            ),
         }
         if let Some(r) = l.left {
             telemetry::draw(
@@ -1147,6 +1160,16 @@ mod tests {
         h: f32,
         per_frame: Vec<Vec<egui::Event>>,
     ) -> Vec<UiAction> {
+        run_frames_sky(dash, w, h, per_frame, None)
+    }
+
+    fn run_frames_sky(
+        dash: &mut Dashboard,
+        w: f32,
+        h: f32,
+        per_frame: Vec<Vec<egui::Event>>,
+        sky: Option<&SkyReport>,
+    ) -> Vec<UiAction> {
         let source = Arc::new(ManualTimeSource::new(
             Timestamp::from_second(1_700_000_000).unwrap(),
         ));
@@ -1174,6 +1197,7 @@ mod tests {
                     timers: &[],
                     stopwatch: &stopwatch,
                     world: &[],
+                    sky,
                     focus: &focus_view,
                     focus_stats: &stats,
                 };
@@ -1423,7 +1447,56 @@ mod tests {
         run(&mut d, 1280.0, 720.0, 1, key(Key::Tab, true));
         assert_eq!(d.page(), Page::Clock);
         run(&mut d, 1280.0, 720.0, 1, key(Key::Tab, true));
-        assert_eq!(d.page(), Page::World, "wraps backwards");
+        assert_eq!(d.page(), Page::Sky, "wraps backwards");
+    }
+
+    #[test]
+    fn the_sky_page_renders_with_and_without_a_location_at_many_sizes() {
+        use focus_core::Observer;
+        let snapshot = ClockEngine::new(
+            Arc::new(ManualTimeSource::new(
+                Timestamp::from_second(1_718_974_800).unwrap(),
+            )),
+            ClockZone::iana("Europe/London").unwrap(),
+        )
+        .snapshot();
+        let fmt = focus_core::TimeFormat {
+            hour12: true,
+            seconds: false,
+            millis: false,
+        };
+        let observers = [
+            Observer::new("LONDON", 51.5074, -0.1278).unwrap(),
+            Observer::new("", 69.65, 18.96).unwrap(), // midnight sun: no sunrise/sunset
+            Observer::new("SOUTH POLE", -90.0, 0.0).unwrap(),
+        ];
+        for (w, h) in [
+            (320.0, 240.0),
+            (640.0, 400.0),
+            (1280.0, 720.0),
+            (3840.0, 2160.0),
+        ] {
+            // No location configured, location enabled but unavailable, and real reports.
+            for enabled in [false, true] {
+                let mut cfg = AppConfig::default();
+                cfg.location.enabled = enabled;
+                let mut d = Dashboard::new(cfg, Theme::chronos(), None);
+                // Tab five times from Clock to reach SKY.
+                for _ in 0..5 {
+                    run(&mut d, w, h, 1, key(Key::Tab, false));
+                }
+                assert_eq!(d.page(), Page::Sky);
+                run(&mut d, w, h, 2, Vec::new());
+            }
+            for o in &observers {
+                let report = SkyReport::compute(&snapshot, o, fmt).unwrap();
+                let mut d = dash();
+                for _ in 0..5 {
+                    run(&mut d, w, h, 1, key(Key::Tab, false));
+                }
+                run_frames_sky(&mut d, w, h, vec![Vec::new(), Vec::new()], Some(&report));
+            }
+        }
     }
 
     #[test]

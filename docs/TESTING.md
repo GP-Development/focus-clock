@@ -55,6 +55,11 @@ Windows type-check from Linux (catches `cfg(windows)` mistakes; does not link or
 | Theme catalogue (caps, odd names, symlinks/dirs never followed, oversize, id clashes, add/edit/remove detection, last-valid retention) | `focus-config::theme_store` tests with `tempfile` | [IMPL] M5 |
 | Layout in the UI: custom layout inside the band, scale/density bounds, headless dashboard frames at many sizes for every theme and extreme rectangles, editor keys, mouse drag move/resize/wild drag (egui headless context), theme cycling and fallback, reduced-motion not overridden, `Shift+Tab` | `focus-ui` unit tests | [IMPL] M5 |
 | `[post]` defaults (off), clamping, NaN fallback | `focus-config` schema tests | [IMPL] M6 |
+| Sun position/events vs published London & New York times, polar day/night, southern hemisphere, moon phase vs five lunations, invalid inputs | `focus-astro` tests | [IMPL] M7 |
+| `[location]` default off, round-trip, hostile coordinates reset+disabled, name cleaned | `focus-config` schema tests | [IMPL] M7 |
+| `SkyReport`: local-time events, next-event countdown, DST days (23 h/25 h), midnight sun/polar night | `focus-core::sky` tests | [IMPL] M7 |
+| ASCII moon: phase side, monotone lit area, hostile sizes | `focus-ascii::moon` tests | [IMPL] M7 |
+| SKY page renders at 320×240…4K with/without location, midnight sun, south pole | `focus-ui` dashboard test | [IMPL] M7 |
 | Post shader parses/validates with naga, entry points exist, WGSL `Post` struct = 64 B; uniform byte layout, hostile floats neutralised | `focus-renderer` tests | [IMPL] M6 |
 | Page-transition progress is total (NaN, future/-inf timestamps) | `app` tests | [IMPL] M6 |
 | `state.toml` schema, per-entry leniency, clamping, caps | `focus-config::state` unit tests | [IMPL] M2 |
@@ -140,6 +145,7 @@ high-DPI, toggling the setting at run time from the overlay (code path only), re
 - [ ] **(M5)** A junction/symlink named `evil.toml` inside `themes\` is ignored (no notice, nothing loaded).
 - [ ] **(M3)** World page: offsets and day shift match a trusted reference for at least London, New York, Kolkata (+05:30) and Sydney on a date near a DST change.
 - [ ] **(M2)** `%APPDATA%\FocusClock\state.toml` is written and replaced atomically (no stray `.tmp` after exit); a hand-corrupted file is moved to `state.toml.corrupt` and the app still starts.
+- [ ] **(M7)** Set `[location]` for your city: SKY page sunrise/sunset/civil dawn match a trusted almanac within ~2 min, across a DST change, and when the OS time zone differs from the location's (times are shown in the OS zone); moon phase matches a calendar; with `enabled = false` the page shows the "NO LOCATION SET" message; high-DPI and small-window layout of the SKY page.
 - [ ] **(M6)** Enable `[post]` (Settings → POST-PROCESSING): text stays crisp at 100 %/150 %/200 % scaling, no black bars or stretched image after resizing and after fullscreen toggle, on a secondary monitor and after an RDP reconnect; flip the switch several times at run time (no missing text); frame time (F3) with post on vs. off on real hardware; Ambient profile shows no post-processing; Narrator/IME still work with post on.
 - [ ] GPU backends: `WGPU_BACKEND=dx12` and `=vulkan` both render; remote-desktop (RDP) session starts (falls back to WARP/GL).
 

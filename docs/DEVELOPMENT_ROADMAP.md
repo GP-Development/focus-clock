@@ -1,7 +1,7 @@
 # Development Roadmap
 
 Legend: ✅ done & verified · 🟡 partly done / verification limited · ⬜ not started.
-Current milestone: **M6 done on Linux** (🟡: Windows/real-GPU unverified; toast/audio and native power events deferred). Next: M7.
+Current milestone: **M7 done on Linux** (🟡: Windows/real-GPU unverified; toast/audio and native power events deferred). Next: M8 (not yet planned).
 
 ## M0 — Bootstrap ✅
 
@@ -98,10 +98,18 @@ Decisions: [ADR-0011](decisions/0011-post-processing.md). Verified on Linux only
 | Real-GPU frame cost / DX12 / Windows | ⬜ | TESTING.md §6 |
 | Per-theme grading defaults, HDR offscreen target, particles | ⬜ deferred | additive |
 
-## M7 — Astronomical mode ⬜
+## M7 — Astronomical mode 🟡
 
-`focus-astro` (sun/moon position, sunrise/sunset, lunar phase) — requires location setting (privacy: manual entry only,
-never network/geolocation). Orbital scenes, day/night visualisation.
+Decisions: [ADR-0012](decisions/0012-astronomical-mode.md). Verified on Linux only (unit tests + a software-Vulkan run).
+
+| Item | Status | Notes |
+|---|---|---|
+| `focus-astro` crate (zero deps): sun altitude/azimuth, sunrise/sunset, civil twilight, solar noon, polar day/night, moon phase | ✅ | tested against published London/New York times and five known lunations |
+| Manual `[location]` (never looked up; off by default; invalid ⇒ reset + disabled) | ✅ | hostile-input tests |
+| `focus-core::sky::SkyReport` (DST-aware local day, display-zone times, curve, next-event countdown) | ✅ | |
+| SKY page: altitude curve, facts, phase-correct ASCII moon | ✅ | seen on Linux/llvmpipe with a London location and with none |
+| Moon position (rise/set/azimuth), sun-altitude-based world-clock day/night, in-app location editor, orbital scene driven by real positions | ⬜ deferred | world rows have no coordinates (ADR-0012) |
+| Windows / real GPU | ⬜ | TESTING.md §6 |
 
 ## Cross-cutting backlog
 

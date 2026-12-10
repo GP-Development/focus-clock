@@ -5,6 +5,7 @@
 resolver = "3"
 members = [
     "app",
+    "crates/focus-astro",
     "crates/focus-core",
     "crates/focus-ascii",
     "crates/focus-config",
@@ -55,6 +56,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # --- Internal crates ---
 focus-core = { path = "crates/focus-core" }
 focus-ascii = { path = "crates/focus-ascii" }
+focus-astro = { path = "crates/focus-astro" }
 focus-config = { path = "crates/focus-config" }
 focus-platform = { path = "crates/focus-platform" }
 focus-renderer = { path = "crates/focus-renderer" }

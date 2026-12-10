@@ -26,6 +26,7 @@ Versions below are the resolved versions in `Cargo.lock` (351 packages in total,
 | tempfile | 3.27.0 | config (dev) | Isolated temp dirs in store tests. |
 
 ### Deliberately not used
+- **M7 (`focus-astro`)**: no external dependency added. Sun/moon maths is ~300 lines of published low-precision series (Meeus / NOAA) and is cheaper to own and test than to audit a crate for. `Cargo.lock` gains only the in-repo crate. (ADR-0012)
 - **iana-time-zone**: removed on 2026-12-10. The system zone label now comes from jiff's `TimeZone::system().iana_name()` (one source for label and offset), so `focus-platform` depends on `tracing` only. See ADR-0005 follow-up.
 - **chrono / chrono-tz**: replaced by jiff on 2026-12-10 (both flagged unmaintained, RUSTSEC-2026-0543/0555). See ADR-0005.
 - **bytemuck**: its derives emit `unsafe`; the workspace forbids `unsafe_code`. The 128-byte uniform is serialised with safe `f32::to_ne_bytes`.
