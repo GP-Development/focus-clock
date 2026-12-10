@@ -54,6 +54,8 @@ there is no padding to get wrong):
 Colours are passed in gamma space and written out unchanged because egui blends in gamma space on a non-sRGB-aware path.
 Do **not** convert to linear in the shader.
 
+Post-processing adds `assets/shaders/post.wgsl` with its own uniform (§7).
+
 ## 5. Shader organisation
 
 * All shaders live in `assets/shaders/*.wgsl` and are embedded with `include_str!` (single-file distribution).
@@ -77,16 +79,38 @@ introduce a `RenderPass` trait *then*, with an ADR.
 | Technical grid (minor + major + edge fade) | `fs_background` | [IMPL] |
 | Scanlines, vignette, flicker | `fs_overlay` | [IMPL] |
 | Glow on numerals | CPU shapes (`focus-ui::widgets::segments`) | [IMPL] approximation |
-| True bloom, CRT curvature, distortion | post-process | [PLAN] §7 |
+| True bloom, CRT curvature, chromatic aberration | post-process | [IMPL] §7 (M6) |
 | Particles | compute or instanced pass | [PLAN] |
-| Colour grading, transitions | post-process | [PLAN] |
+| Colour grading, page transitions | post-process | [IMPL] §7 (M6) |
 
-## 7. Planned post-processing path **[PLAN]**
+## 7. Post-processing **[IMPL, M6 — Linux-verified only]**
 
-True bloom/CRT/curvature need the *composited UI* as a texture. Plan: render egui into an offscreen target
-(`RenderState`-owned, same format), then run bloom (downsample chain) + CRT resolve pass into the swapchain. This requires
-driving egui-wgpu manually or using a custom `eframe` integration; it is a significant change and will be taken in a
-dedicated milestone with an ADR. Until then the overlay pass fakes the look cheaply.
+Decision record: [ADR-0011](decisions/0011-post-processing.md). Opt-in (`[post] enabled = false` by default); never used
+by the Ambient profile.
+
+```
+App::ui  ──►  egui pass  ──►  App::output_hook ──► shapes → ctx.tessellate → ONE full-window paint callback
+                                                   textures_delta (clone) → mirror_textures → inner renderer
+eframe render pass:  callback.prepare   (on egui's encoder)
+                        1. inner egui_wgpu::Renderer draws the tessellated UI  → scene texture   (full size)
+                        2. fs_bright : scene → L1 (½)      threshold
+                        3. fs_down   : L1 → L2 (¼) → L3 (⅛)   5-tap dual filter  (2–3 skipped when bloom = 0)
+                     callback.paint     (inside eframe's pass)
+                        4. fs_post   : curvature → aberration → bloom → grading → transition glitch → swapchain
+```
+
+* The background/overlay callbacks that live *inside* the UI are executed by the inner renderer (the effect pipelines are
+  installed into both renderers by `install_effects`).
+* Uniform `Post` = 4 × `vec4` (64 B, size enforced against the WGSL struct in tests): `res_time` (w, h, time, transition),
+  `fx` (bloom, threshold, curvature, aberration), `grade` (saturation, contrast, brightness, –), `src` (source texel size).
+  `PostParams::to_bytes` clamps every value again and replaces non-finite ones.
+* Offscreen format = swapchain format (gamma space, same as everything else). Texture size is clamped to the device limit;
+  scene + bloom textures are recreated only when the window size changes.
+* Neutral settings (`bloom = 0`, `curvature = 0`, `aberration = 0`, grading 1/1/1) reproduce the plain frame (checked by
+  pixel diff on llvmpipe; the only differences were the ticking clock digits).
+* Page switch → 0.45 s glitch (`transition` 0→1): horizontal tearing in 48 bands + brightness dip.
+* **Limits:** pointer coordinates are not un-warped, so with large `curvature` clicks land slightly off from what is drawn
+  (≈ 2 % of half-width at the corners for the default 0.12). Costs one extra full-frame render and ~4 small passes.
 
 ## 8. Animation timing
 

@@ -17,5 +17,5 @@ These are the *intended designs* (not implemented). Details for each are in the 
 | M3 World clock & robustness | World clock panel from config; sleep/resume + clock-jump detection; DST edge tests | [DEVELOPMENT_ROADMAP.md](../DEVELOPMENT_ROADMAP.md) |
 | M4 Focus mode | Pomodoro state machine with explicit transitions, daily goals, history, statistics | [DATA_MODEL.md](../DATA_MODEL.md) §5 |
 | M5 Layout & themes | Panel layout engine, saved layouts, user themes, theme hot-reload | [CONFIGURATION.md](../CONFIGURATION.md) |
-| M6 Post-processing | Offscreen UI target, bloom, CRT resolve | [RENDERING.md](../RENDERING.md) §7 |
+| M6 Post-processing ✅ (Linux) | Offscreen UI target, bloom, CRT resolve — landed as designed in [ADR-0011](../decisions/0011-post-processing.md) | [RENDERING.md](../RENDERING.md) §7 |
 | M7 Astronomy | `focus-astro` crate: sun/moon position, sunrise/sunset, lunar phase, orbital scene | [PRODUCT_SPEC.md](../PRODUCT_SPEC.md) |

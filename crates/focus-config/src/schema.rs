@@ -152,6 +152,47 @@ impl Default for EffectsConfig {
     }
 }
 
+/// Post-processing of the finished UI frame (M6, ADR-0011). Off by default: it costs extra GPU passes and routes
+/// input through a second egui context (see the ADR for the trade-offs).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PostConfig {
+    /// Master switch. When `false` none of the post-processing machinery runs.
+    pub enabled: bool,
+    /// Bloom (glow of bright pixels) strength, `0..=1`.
+    pub bloom: f64,
+    /// Luminance above which pixels contribute to bloom, `0..=1`.
+    pub bloom_threshold: f64,
+    /// CRT screen curvature, `0..=1` (0 = flat).
+    pub curvature: f64,
+    /// Chromatic aberration towards the screen edges, `0..=1`.
+    pub aberration: f64,
+    /// Colour saturation multiplier, `0..=2` (1 = unchanged).
+    pub saturation: f64,
+    /// Contrast multiplier, `0.5..=1.5` (1 = unchanged).
+    pub contrast: f64,
+    /// Brightness multiplier, `0.5..=1.5` (1 = unchanged).
+    pub brightness: f64,
+    /// Short glitch/fade when switching pages.
+    pub transitions: bool,
+}
+
+impl Default for PostConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bloom: 0.35,
+            bloom_threshold: 0.55,
+            curvature: 0.12,
+            aberration: 0.15,
+            saturation: 1.0,
+            contrast: 1.0,
+            brightness: 1.0,
+            transitions: true,
+        }
+    }
+}
+
 /// Which dashboard panels are visible.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -383,6 +424,8 @@ pub struct AppConfig {
     pub performance: PerformanceConfig,
     /// Effects section.
     pub effects: EffectsConfig,
+    /// Post-processing section (M6).
+    pub post: PostConfig,
     /// Panels section.
     pub panels: PanelsConfig,
     /// ASCII panel appearance (M5).
@@ -406,6 +449,7 @@ impl Default for AppConfig {
             clock: ClockConfig::default(),
             performance: PerformanceConfig::default(),
             effects: EffectsConfig::default(),
+            post: PostConfig::default(),
             panels: PanelsConfig::default(),
             ascii: AsciiConfig::default(),
             layout: LayoutConfig::default(),
@@ -426,13 +470,14 @@ pub struct Correction {
 }
 
 /// Top-level keys this build understands (others are ignored, for forward compatibility).
-const KNOWN_KEYS: [&str; 12] = [
+const KNOWN_KEYS: [&str; 13] = [
     "schema_version",
     "theme",
     "display",
     "clock",
     "performance",
     "effects",
+    "post",
     "panels",
     "ascii",
     "layout",
@@ -480,6 +525,7 @@ impl AppConfig {
         cfg.clock = section(&table, "clock", &mut corrections);
         cfg.performance = section(&table, "performance", &mut corrections);
         cfg.effects = section(&table, "effects", &mut corrections);
+        cfg.post = section(&table, "post", &mut corrections);
         cfg.panels = section(&table, "panels", &mut corrections);
         cfg.ascii = section(&table, "ascii", &mut corrections);
         cfg.layout = section(&table, "layout", &mut corrections);
@@ -572,6 +618,57 @@ impl AppConfig {
             4.0,
             de.animation_speed,
             "effects.animation_speed",
+            &mut out,
+        );
+        let p = &mut self.post;
+        let dp = &d.post;
+        clamp(&mut p.bloom, 0.0, 1.0, dp.bloom, "post.bloom", &mut out);
+        clamp(
+            &mut p.bloom_threshold,
+            0.0,
+            1.0,
+            dp.bloom_threshold,
+            "post.bloom_threshold",
+            &mut out,
+        );
+        clamp(
+            &mut p.curvature,
+            0.0,
+            1.0,
+            dp.curvature,
+            "post.curvature",
+            &mut out,
+        );
+        clamp(
+            &mut p.aberration,
+            0.0,
+            1.0,
+            dp.aberration,
+            "post.aberration",
+            &mut out,
+        );
+        clamp(
+            &mut p.saturation,
+            0.0,
+            2.0,
+            dp.saturation,
+            "post.saturation",
+            &mut out,
+        );
+        clamp(
+            &mut p.contrast,
+            0.5,
+            1.5,
+            dp.contrast,
+            "post.contrast",
+            &mut out,
+        );
+        clamp(
+            &mut p.brightness,
+            0.5,
+            1.5,
+            dp.brightness,
+            "post.brightness",
             &mut out,
         );
         self.layout.validate(&mut out);
@@ -812,6 +909,22 @@ mod tests {
         assert_eq!(cfg.clock.hour_format, HourFormat::H12);
         assert!(cfg.clock.show_seconds);
         assert_eq!(cfg.effects, EffectsConfig::default());
+    }
+
+    #[test]
+    fn post_defaults_off_and_values_are_clamped() {
+        let (cfg, _) = AppConfig::from_toml_str("").unwrap();
+        assert!(!cfg.post.enabled, "post-processing is opt-in");
+        let (cfg, corr) = AppConfig::from_toml_str(
+            "[post]\nenabled = true\nbloom = 9.0\ncurvature = -1.0\ncontrast = 0.0\nsaturation = nan\n",
+        )
+        .unwrap();
+        assert!(cfg.post.enabled);
+        assert_eq!(cfg.post.bloom, 1.0);
+        assert_eq!(cfg.post.curvature, 0.0);
+        assert_eq!(cfg.post.contrast, 0.5);
+        assert_eq!(cfg.post.saturation, PostConfig::default().saturation);
+        assert!(corr.iter().any(|c| c.field == "post.bloom"));
     }
 
     #[test]

@@ -263,6 +263,39 @@ pub fn show(ctx: &Context, config: &mut AppConfig, v: &SettingsView<'_>) -> Sett
                             );
                         });
 
+                    section(ui, "POST-PROCESSING", c, u);
+                    ui.label(
+                        egui::RichText::new(
+                            "Bloom, CRT curvature and grading of the whole frame. Costs extra GPU time; \
+                             not used by the Ambient profile.",
+                        )
+                        .color(c.secondary),
+                    );
+                    egui::Grid::new("settings_post")
+                        .num_columns(2)
+                        .spacing([24.0 * u, 8.0 * u])
+                        .show(ui, |ui| {
+                            check(
+                                ui,
+                                "Enable post-processing",
+                                &mut config.post.enabled,
+                                &mut changed,
+                            );
+                            let p = &mut config.post;
+                            slider(ui, "Bloom", &mut p.bloom, 0.0..=1.0, &mut changed);
+                            slider(ui, "CRT curvature", &mut p.curvature, 0.0..=1.0, &mut changed);
+                            slider(ui, "Aberration", &mut p.aberration, 0.0..=1.0, &mut changed);
+                            slider(ui, "Saturation", &mut p.saturation, 0.0..=2.0, &mut changed);
+                            slider(ui, "Contrast", &mut p.contrast, 0.5..=1.5, &mut changed);
+                            slider(ui, "Brightness", &mut p.brightness, 0.5..=1.5, &mut changed);
+                            check(
+                                ui,
+                                "Page transitions",
+                                &mut p.transitions,
+                                &mut changed,
+                            );
+                        });
+
                     section(ui, "PANELS", c, u);
                     egui::Grid::new("settings_panels")
                         .num_columns(2)
