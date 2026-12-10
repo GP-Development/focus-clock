@@ -11,11 +11,19 @@ publish.workspace = true
 name = "focus-clock"
 path = "src/main.rs"
 
+[features]
+default = []
+# Optional online layer (ADR-0014): links the only networking code in the workspace. Off by default; even when
+# compiled in it stays idle unless `[stars.online] enabled = true`.
+online = ["dep:focus-online"]
+
 [dependencies]
 eframe.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true
 focus-core.workspace = true
+focus-cosmos.workspace = true
+focus-online = { workspace = true, optional = true, features = ["net"] }
 focus-config.workspace = true
 focus-platform.workspace = true
 focus-renderer.workspace = true

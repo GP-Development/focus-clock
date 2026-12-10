@@ -128,7 +128,7 @@ beyond, every object labelled by provenance**; one pure-Rust astronomy crate all
 | `focus-renderer::stars` point-sprite pipeline (stars by apparent magnitude, additive glow clouds), naga-validated | ✅ | also installed into the post-processing inner renderer |
 | STARS page: sky dome (horizon, grid, constellations, labels), Solar System (orbits, moons), search, picking, info card, HUD | ✅ | seen on Linux/llvmpipe |
 | `[stars]` config (layer toggles, brightness; clamped) | ✅ | |
-| Optional online layer (JPL SBDB small bodies, NASA Exoplanet Archive hosts) | 🟡 | cargo feature `online` (default **off**) + `[stars.online] enabled = false`; parsers unit-tested on format samples; **not run against the live servers** (hosts unreachable from the build sandbox) |
+| Optional online layer (JPL SBDB comets → Kepler bodies, labelled ONLINE) | 🟡 | cargo feature `online` (default **off**) + `[stars.online] enabled = false`; `focus-online` policy/parser/cache unit-tested on format samples; **never run against the live server** (host unreachable from the build sandbox). Exoplanet hosts: deferred |
 | Windows / real GPU / high-DPI / frame cost of 250 k sprites | ⬜ | TESTING.md §6 |
 | Moon-phase-correct shading, planet textures, rise/set times for any object, exoplanet 3-D placement, deep-sky distances | ⬜ deferred | additive |
 

@@ -20,6 +20,8 @@ focus-clock/
 │   ├── focus-core/           time sources, clock engine, day/year progress, formatting      [IMPL]
 │   ├── focus-ascii/          ASCII engine: ramps, grids, box drawing, procedural scenes, moon [IMPL]
 │   ├── focus-astro/          sun position, sunrise/sunset/twilight, moon phase (pure maths, 0 deps) [IMPL]
+│   ├── focus-cosmos/         universe model: catalogues, VSOP87/Meeus ephemerides, cameras, procedural layers (pure, M8) [IMPL]
+│   ├── focus-online/         optional allow-listed HTTPS fetch (JPL small bodies); linked only with the app's `online` feature [IMPL]
 │   ├── focus-config/         schema, validation, themes + user-theme catalogue, layout, atomic persistence [IMPL]
 │   ├── focus-platform/       per-user directories; future Windows-only integration          [PART]
 │   ├── focus-renderer/       WGSL pipelines + egui-wgpu paint callbacks                     [IMPL]
@@ -56,6 +58,7 @@ Arrows mean "depends on". There are no cycles; lower rows know nothing about hig
 Hard rules (enforced by review; see CLAUDE.md):
 
 * `focus-core`, `focus-ascii`, `focus-astro`, `focus-config` depend on **no** GUI/GPU crate. `focus-astro` depends on nothing; only `focus-core` depends on it.
+* `focus-cosmos` depends on no GUI/GPU/IO crate (glam + vsop87 only); `focus-ui` consumes it. `focus-online` is the **only** crate that may open a socket (feature `net`), and only `app --features online` links it.
 * `focus-renderer` depends on **no** other workspace crate. The UI translates theme/config into `BackgroundParams`.
 * `focus-ui` performs **no file or OS I/O**. It reads snapshots and emits `UiAction`.
 * `focus-platform` is the only crate allowed to call OS APIs directly.

@@ -324,6 +324,15 @@ impl StarsPage {
     }
 
     /// Looks at / flies to an object.
+    /// Replaces the online small bodies (validated upstream). Clears selection/follow because body indices change.
+    pub fn set_online_bodies(&mut self, bodies: &[focus_cosmos::OnlineBody]) {
+        if let Ok(l) = &mut self.loaded {
+            l.cosmos.set_online_bodies(bodies);
+            self.selected = None;
+            self.follow = None;
+        }
+    }
+
     fn goto(&mut self, l: &Loaded, r: ObjectRef, bodies: &[DVec3], horizon: &Horizon, eye: DVec3) {
         self.selected = Some(r);
         let pos = l.cosmos.position(r, bodies);
@@ -844,7 +853,9 @@ impl StarsPage {
             resp.request_focus();
         }
         s.text.retain(|ch| ch != '/' && !ch.is_control());
-        s.text.truncate(48);
+        if s.text.chars().count() > 48 {
+            s.text = s.text.chars().take(48).collect();
+        }
         if resp.has_focus() {
             s.seen_focus = true;
         }

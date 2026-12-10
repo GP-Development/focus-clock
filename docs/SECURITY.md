@@ -161,6 +161,23 @@ device directly. A plugin system requires a dedicated threat-model update and AD
 | Rendering robustness | Pure-UI frames rendered for the SKY page at 320×240 … 4K with: no location, location enabled but unavailable, mid-latitude, midnight-sun and south-pole reports — no panic |
 | Not verified | `cargo audit` / `cargo deny` were **not re-run** (tools not installed in this container); the dependency set is unchanged in substance. Windows and real GPU unverified |
 
+### M8 (STARS page, optional online layer) — security steps taken
+
+| Step | Result |
+|---|---|
+| Threat review before writing | New surfaces: (1) a 0.9 MB embedded binary decoded at start-up, (2) numeric camera/time/search inputs, (3) an **optional network client**, (4) third-party data licences |
+| Embedded catalogue decoder | `FCOS` container with per-section CRC-32, every length/count bounds-checked **before** allocation, section and total size caps; truncation, bit-flips and hostile counts return `DataError`, never panic (tests). Data is `include_bytes!`, built by a stdlib-only script from SHA-256-pinned sources |
+| `unsafe` | None. `vsop87` pulled with `default-features = false` to drop its AVX `unsafe` path; no `bytemuck`. GPU uniform bytes are written with safe `to_ne_bytes` and size-checked via naga |
+| Numeric hardening | Cameras clamp zoom (1e-10…1e10 pc), pitch and field of view; non-finite inputs are replaced, not propagated (`star_mag_limit` NaN test). Time travel is limited to ±3 000 years; Kepler `Elements::new` refuses non-finite, hyperbolic or out-of-range orbits; search text is capped and control characters are stripped |
+| Network is opt-in twice | Cargo feature `online` (default **off**; default build verified to link no ureq/rustls/ring/serde_json via `cargo tree`) **and** `[stars.online] enabled = false` by default. No telemetry, no accounts, no tokens |
+| `focus-online::policy` | One exact allow-listed host (`ssd-api.jpl.nasa.gov`), HTTPS only, no userinfo/port/fragment/whitespace/non-ASCII/backslash; **zero redirects**; 15 s timeout; 2 MiB body cap; ≤ 2 000 rows examined, ≤ 64 kept; fixed generic User-Agent; request carries no location or config. Tests: 16 hostile URLs refused, hostile JSON (deep nesting, NaN, 1e999, wrong shapes), row/name caps |
+| Cache | `online-cache.toml` via the generic `TomlStore` (atomic write, 256 KiB cap, quarantine); records are re-validated on every load (cache = untrusted input); stale after 7 days or if dated in the future |
+| Never blocks the UI | One worker thread; results through a channel; failures only logged |
+| Dependency audit | `cargo audit`: 379 crates, no findings. `cargo deny check` (default and `--all-features`): advisories, bans, licences, sources ok. `deny.toml` gained **`CDLA-Permissive-2.0`** (webpki-roots CA data) — only reachable through the optional feature |
+| Provenance honesty | Every object carries a provenance (Catalogue / Computed / Approximate / Schematic / Procedural / Online) shown on its info card; a test fails if a hand-entered or procedural object claims `Catalogue`/`Computed` |
+| Licences | HYG v4.1 is CC BY-SA 4.0 (share-alike on the derived data file), d3-celestial BSD-3; notice in `assets/cosmos/NOTICE.md`. Flagged to the owner |
+| Not verified | **The online layer has never run against the real JPL server** (host unreachable from the build sandbox; the query URL/response shape come from the public API documentation). Windows, real GPU, high-DPI untested |
+
 ## 7. Reporting
 
 Private project: report issues directly to the maintainer. If published, add a `SECURITY` contact here.

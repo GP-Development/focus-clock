@@ -44,4 +44,6 @@ Positive and negative results, follow-up work, what becomes harder.
 | [0009](0009-focus-mode.md) | Focus mode: pure Pomodoro state machine, honest outcomes, derived statistics, zen view | Accepted (implemented) |
 | [0010](0010-layout-and-theme-engine.md) | Layout and theme engine: saved band-relative layouts, validated user themes, polling hot reload | Accepted (implemented) |
 | [0011](0011-post-processing.md) | Post-processing: offscreen UI via `App::output_hook`, bloom/CRT/grading composite | Accepted (implemented, Linux-verified only) |
+| [0013](0013-stars-universe.md) | STARS page: `focus-cosmos`, provenance-labelled scale ladder, f64 relative-to-eye rendering | Accepted (implemented, Linux-verified only) |
+| [0014](0014-optional-online-data.md) | Optional online data: compile-time feature + runtime switch, allow-listed host, bounded and validated | Accepted (implemented; not run against live server) |
 | [0012](0012-astronomical-mode.md) | Astronomical mode: dependency-free `focus-astro`, manual location only, SKY page | Accepted (implemented, Linux-verified only) |

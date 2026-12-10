@@ -110,6 +110,13 @@ impl Cosmos {
         self.clouds.iter().find(|c| c.id == id)
     }
 
+    /// Replaces the online small bodies and rebuilds the search registry. Returns how many were added.
+    pub fn set_online_bodies(&mut self, online: &[crate::solar::OnlineBody]) -> usize {
+        let n = self.solar.set_online_bodies(online);
+        self.rebuild_registry();
+        n
+    }
+
     fn rebuild_registry(&mut self) {
         let mut e = Vec::new();
         let mut push = |name: &str, class: &'static str, object: ObjectRef| {

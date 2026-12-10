@@ -127,6 +127,8 @@ high-DPI, toggling the setting at run time from the overlay (code path only), re
 
 ## 6. Windows-specific manual checklist (not automatable; **none of it has been run yet**)
 
+- [ ] **STARS page (M8):** every scale (keys 1–6) on a real GPU; drag/wheel/keys; search; time travel; frame time with ~250 k sprites; high-DPI; small windows; with post-processing on.
+- [ ] **Online layer (M8, never run live):** build with `--features online`, set `[stars.online] enabled = true`, confirm a single HTTPS request to `ssd-api.jpl.nasa.gov` (Procmon/firewall log), `online-cache.toml` written, ONLINE-labelled comets appear in search, and that nothing is contacted with the feature off or `enabled = false`. Check the query URL in `focus-online/src/sbdb.rs` still returns the expected `fields`/`data` shape.
 - [ ] Borderless fullscreen on primary and secondary monitors; no taskbar flash.
 - [ ] Change display resolution / scaling (100 %→150 %) while running: layout adapts, no crash, text crisp.
 - [ ] Move window between monitors with different DPI.

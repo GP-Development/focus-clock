@@ -355,12 +355,26 @@ pub struct BodyDef {
 
 const SAMPLES: usize = 160;
 
+/// Most online small bodies that are ever added (bounds memory and label clutter).
+pub const MAX_ONLINE_BODIES: usize = 64;
+
+/// A small body fetched from an online source. Already validated: the elements come from [`Elements::new`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct OnlineBody {
+    /// Display name (sanitised again on use).
+    pub name: String,
+    /// Validated heliocentric elements.
+    pub elements: Elements,
+}
+
 /// The body table and precomputed orbit paths.
 #[derive(Debug, Clone)]
 pub struct SolarSystem {
     bodies: Vec<BodyDef>,
     /// Closed orbit polylines relative to each body's parent (or the Sun), parsecs; empty for the Sun.
     orbits: Vec<Vec<DVec3>>,
+    /// Number of built-in bodies (online ones follow).
+    builtin_len: usize,
 }
 
 fn body(
@@ -566,6 +580,7 @@ impl SolarSystem {
             Approximate,
         ));
         let mut sys = Self {
+            builtin_len: b.len(),
             bodies: b,
             orbits: Vec::new(),
         };
@@ -577,6 +592,48 @@ impl SolarSystem {
     #[must_use]
     pub fn bodies(&self) -> &[BodyDef] {
         &self.bodies
+    }
+
+    /// Replaces the online small bodies (everything after the built-in table) with `online`: names are sanitised
+    /// (control characters dropped, ≤ 40 chars), duplicates of existing names are skipped, at most
+    /// [`MAX_ONLINE_BODIES`] are kept. Returns how many were added.
+    pub fn set_online_bodies(&mut self, online: &[OnlineBody]) -> usize {
+        self.bodies.truncate(self.builtin_len);
+        self.orbits.truncate(self.builtin_len);
+        for ob in online {
+            if self.bodies.len() - self.builtin_len >= MAX_ONLINE_BODIES {
+                break;
+            }
+            let name: String = ob
+                .name
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(40)
+                .collect::<String>()
+                .trim()
+                .to_owned();
+            if name.is_empty()
+                || self
+                    .bodies
+                    .iter()
+                    .any(|b| b.name.eq_ignore_ascii_case(&name))
+            {
+                continue;
+            }
+            self.bodies.push(body(
+                &name,
+                BodyKind::SmallBody,
+                None,
+                5.0,
+                [190, 220, 255],
+                Motion::Kepler(ob.elements),
+                Provenance::Online,
+            ));
+            let i = self.bodies.len() - 1;
+            let path = self.sample_orbit(i);
+            self.orbits.push(path);
+        }
+        self.bodies.len() - self.builtin_len
     }
 
     /// Index of a body by exact name.
@@ -797,5 +854,39 @@ mod tests {
         let sys = SolarSystem::new();
         let _ = sys.positions(f64::NAN);
         let _ = sys.positions(f64::INFINITY);
+    }
+}
+
+#[cfg(test)]
+mod online_tests {
+    use super::*;
+
+    fn ob(name: &str, a: f64) -> OnlineBody {
+        OnlineBody {
+            name: name.to_owned(),
+            elements: Elements::new(a, 0.5, 10.0, 20.0, 30.0, 2_460_000.0).unwrap(),
+        }
+    }
+
+    #[test]
+    fn online_bodies_replace_each_time_and_are_bounded_and_sanitised() {
+        let mut s = SolarSystem::new();
+        let base = s.bodies().len();
+        let many: Vec<_> = (0..200).map(|i| ob(&format!("X{i}"), 3.0)).collect();
+        assert_eq!(s.set_online_bodies(&many), MAX_ONLINE_BODIES);
+        assert_eq!(s.bodies().len(), base + MAX_ONLINE_BODIES);
+        assert_eq!(s.set_online_bodies(&[ob("Comet\u{7}\n Z", 4.0)]), 1);
+        assert_eq!(s.bodies().len(), base + 1);
+        let b = &s.bodies()[base];
+        assert!(!b.name.chars().any(char::is_control));
+        assert_eq!(b.provenance, Provenance::Online);
+        assert!(!s.orbit(base).is_empty());
+        // Duplicates of built-ins and empty names are skipped.
+        assert_eq!(
+            s.set_online_bodies(&[ob("halley's COMET", 3.0), ob("  ", 3.0)]),
+            0
+        );
+        // Positions stay finite.
+        assert!(s.positions(2_461_000.0).iter().all(|p| p.is_finite()));
     }
 }

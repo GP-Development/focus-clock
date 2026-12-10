@@ -316,25 +316,11 @@ impl Default for LocationConfig {
 
 /// `[stars.online]` — the optional online data layer (M8, ADR-0014). **Off by default**, and it only has any effect in a
 /// build compiled with the `online` cargo feature; the default build contains no networking code at all.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StarsOnlineConfig {
     /// Master switch. `false` (default) means nothing ever leaves the machine.
     pub enabled: bool,
-    /// Fetch authoritative small-body orbital elements (JPL Small-Body Database).
-    pub small_bodies: bool,
-    /// Fetch the NASA Exoplanet Archive host-star list.
-    pub exoplanets: bool,
-}
-
-impl Default for StarsOnlineConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            small_bodies: true,
-            exoplanets: true,
-        }
-    }
 }
 
 /// `[stars]` — the STARS page (M8, ADR-0013): which overlays are on and how bright the stars are drawn.
@@ -1210,11 +1196,7 @@ mod tests {
             stars: StarsConfig {
                 grid: true,
                 brightness: 1.7,
-                online: StarsOnlineConfig {
-                    enabled: true,
-                    small_bodies: false,
-                    exoplanets: true,
-                },
+                online: StarsOnlineConfig { enabled: true },
                 ..StarsConfig::default()
             },
             ..AppConfig::default()

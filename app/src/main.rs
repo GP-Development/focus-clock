@@ -11,6 +11,7 @@
 mod app;
 mod cli;
 mod icon;
+mod online;
 mod persist;
 mod repaint;
 

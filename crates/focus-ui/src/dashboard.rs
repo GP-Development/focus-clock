@@ -114,6 +114,8 @@ pub struct Dashboard {
     zen: bool,
     /// The STARS page (M8); built the first time it is shown (loads the embedded catalogue).
     stars: Option<Box<StarsPage>>,
+    /// Online small bodies waiting to be handed to the Stars page (optional online layer, ADR-0014).
+    pending_online: Option<Vec<focus_cosmos::OnlineBody>>,
 }
 
 impl Dashboard {
@@ -145,9 +147,15 @@ impl Dashboard {
             alerting: false,
             zen: false,
             stars: None,
+            pending_online: None,
         };
         dash.sync_scene_ramp();
         dash
+    }
+
+    /// Supplies (or clears, with an empty list) the online small bodies for the Stars page.
+    pub fn set_online_bodies(&mut self, bodies: Vec<focus_cosmos::OnlineBody>) {
+        self.pending_online = Some(bodies);
     }
 
     /// Supplies the available themes (built-ins plus user themes) and any problems found while loading them.
@@ -491,6 +499,9 @@ impl Dashboard {
                 let page = self
                     .stars
                     .get_or_insert_with(|| Box::new(StarsPage::new(now)));
+                if let Some(b) = self.pending_online.take() {
+                    page.set_online_bodies(&b);
+                }
                 let acts = page.handle_keys(ctx, &mut self.config.stars, now);
                 actions.extend(acts);
             }
