@@ -31,7 +31,7 @@ Implemented as a pure function in `app/src/repaint.rs` with unit tests.
 | Frame time, 4K | ≤ 16.6 ms |
 | CPU per frame (UI build + ASCII scene) | ≤ 2 ms |
 | ASCII scene | ≤ 0.5 ms for 60×40 cells |
-| Idle CPU, ambient, display static | < 1 % of one core; ≈ 1 wake/s |
+| Idle CPU, ambient, display static | < 1 % of one core; ≈ 1 wake/s (+ one 0.5 Hz theme-folder poll: one directory listing and ≤ 32 `stat` calls, M5 — measured only for correctness, not yet profiled on Windows) |
 | Working set | < 150 MB |
 | Release exe size | < 25 MB (informational) |
 | Startup to first frame | < 1.5 s (informational) |

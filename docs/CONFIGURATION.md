@@ -47,6 +47,15 @@ ascii = true
 telemetry = true
 hints = true
 
+[ascii]                           # M5 — ASCII panel palette
+ramp = "theme"                    # "theme" (follow the theme) | "standard" | "fine" | "blocks" | "dots"
+
+[layout]                          # M5 — Clock-page panel layout (ADR-0010); edited with `L` on the Clock page
+mode = "auto"                     # "auto" = responsive built-in layout | "custom" = the rectangles below
+clock     = { x = 0.18, y = 0.0, w = 0.62, h = 1.0 }   # fractions of the band between the status and hint bars
+telemetry = { x = 0.0,  y = 0.0, w = 0.17, h = 1.0 }
+ascii     = { x = 0.81, y = 0.0, w = 0.19, h = 1.0 }
+
 [world]                           # M3 — at most 12 entries; invalid ones are dropped with a notice
 zones = [
   { label = "UTC",      zone = "UTC" },
@@ -85,11 +94,17 @@ auto_advance = false              # true: the next phase starts by itself; false
 * `world.zones[].label`, `timers.presets[].name`: control characters removed, trimmed, ≤ 24 / 32 characters (empty → derived
   from the zone / `TIMER`). Lists longer than 12 are truncated. `timers.presets[].seconds`: `0` drops the entry, values above
   359 999 (99:59:59) are clamped; a negative number is a type error that resets the whole `[timers]` section.
+* `layout.*`: each rectangle is sanitised — non-finite components take the default, `w` ≥ 0.10 and `h` ≥ 0.15 (up to 1),
+  `x`/`y` clamped so the rectangle lies inside `0..=1`, rounded to 4 decimals (a `Correction` is logged). An unknown
+  `mode` or a wrong-typed `[layout]`/`[ascii]` resets only that section. The editor snaps to a 1/40 grid.
 * Every correction is returned as a `Correction { field, was, now }` list for logging/UI; the app never operates on invalid values.
 
-## 3. Theme schema v1 **[IMPL: palette]**
+## 3. Theme schema v1 **[IMPL — M5]**
 
-`assets/themes/chronos.toml` (embedded in the binary; same schema will be accepted from `%APPDATA%\FocusClock\themes\*.toml`, **[PLAN]**).
+Built-in themes `chronos`, `amber`, `ice` are embedded from `assets/themes/*.toml`. **Your own themes** are `.toml` files in
+the `themes` folder next to `config.toml` (`%APPDATA%\FocusClock\themes\` on Windows). The folder is never created by
+the app — make it yourself. Pick a theme in Settings or with `C`; edits to theme files are picked up within ~2 s (hot reload).
+See ADR-0010 for the rules below.
 
 ```toml
 id = "chronos"
@@ -105,19 +120,53 @@ grid       = "#244039"
 warning    = "#E8B66B"
 ```
 
-Planned theme sections **[PLAN]** (additive — no schema bump needed): `[typography]` (font family ids, scale),
-`[borders]` (style: light/heavy/double/rounded, width), `[spacing]`, `[effects]` (theme-default intensities),
-`[ascii]` (default ramp, density), `[animation]` (speed multipliers).
-
-## 4. Layouts and scenes **[PLAN]**
+Optional look-and-feel sections (all keys optional; out-of-range numbers are clamped, a malformed section falls back to its
+defaults — the theme still loads):
 
 ```toml
-# Future: saved layouts live in layouts.toml, scenes in config [scene]
-[[layout.panels]]
-id = "clock"        # clock | day_progress | telemetry | ascii | timers | stopwatch | world | focus
-rect = [0.25, 0.2, 0.5, 0.5]   # normalised x, y, w, h
-visible = true
+[typography]
+scale = 1.0        # 0.8..=1.5   multiplies the UI scale (text and the chrome measured in text units)
+
+[borders]
+style = "square"   # "square" | "rounded" | "double"
+width = 1.0        # 0.5..=4     points at 1080p
+brackets = true    # accent-coloured corner brackets on panels
+
+[spacing]
+density = 1.0      # 0.6..=1.6   margins, gaps and panel padding
+
+[ascii]
+ramp = "standard"  # "standard" | "fine" | "blocks" | "dots"   (config.toml [ascii] ramp may override)
+tint = "primary"   # "primary" | "accent" | "secondary"        colour of the bright end of the scene
+
+[animation]
+speed = 1.0        # 0.25..=2    multiplies the user's animation speed; a user speed of 0 stays 0
 ```
+
+### User theme file rules (enforced, tested)
+
+| Rule | Value |
+|---|---|
+| Location | `<config dir>/themes/` only (never a user-supplied path) |
+| File names | `[A-Za-z0-9_-]{1,64}.toml`; anything else is ignored |
+| Not followed | symlinks, directories, devices (checked with `symlink_metadata`) |
+| Caps | ≤ 128 directory entries examined, ≤ 32 themes loaded (sorted by file name), ≤ 16 KiB per file, UTF-8 |
+| `id` | 1–32 of `a-z 0-9 _ -`; must be unique — a user theme can never replace a built-in or an earlier theme |
+| `name` | control characters removed, ≤ 32 characters |
+| Required | `id`, `name`, `[palette]` with all seven `#RRGGBB` colours — otherwise the theme is ignored (reason shown in Settings) |
+| Readability floor | `primary` and `accent` must have contrast ≥ 3:1 against `background`, else the theme is rejected |
+| Failed edit | a file that loaded before and now fails keeps its **last valid** version (notice shown) |
+| Missing theme | `theme = "x"` that is not available is displayed as CHRONOS; the saved choice is kept |
+
+## 4. Layouts **[IMPL — M5]** and scenes **[PLAN]**
+
+The `[layout]` table (§2) arranges the three Clock-page panels (clock, telemetry, ASCII). Rectangles are fractions of the
+*band* — the area between the status bar and the key-hint bar — so they scale with the window. Other pages always use the
+automatic layout. `L` on the Clock page (or Settings → EDIT LAYOUT) opens the editor: drag a panel to move it, drag the
+corner handle to resize, or `1/2/3` select · arrows move · `Shift`+arrows resize · `R` reset · `L`/`Esc` done. Opening the
+editor changes nothing; the first edit switches `mode` to `"custom"` (starting from the current automatic positions) and
+the layout is saved like any setting. Named/multiple saved layouts and per-page layouts are future work (additive
+`[[layout.saved]]`). Scenes (`[scene]`) remain **[PLAN]**.
 
 ## 5. Migrations
 

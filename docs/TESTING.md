@@ -50,6 +50,10 @@ Windows type-check from Linux (catches `cfg(windows)` mistakes; does not link or
 | Focus engine (transitions, pause/resume, cycle/long break, auto-advance without drift, skip/stop/missed outcomes, clock-jump policy, restore of future/past/hostile records, history cap + ordering, DST-aware day buckets, streak, week chart, clamped settings, extreme instants) | `focus-core::focus` unit tests with `ManualTimeSource` | [IMPL] M4 |
 | Focus config + state schema (clamps, wrong types, per-entry leniency, newest-kept cap, worst-case file size under the read cap) | `focus-config` unit tests | [IMPL] M4 |
 | Focus UI text/logic (headline, sub-line, cycle dots, goal text, button labels, page cycling) | `focus-ui` unit tests | [IMPL] M4 |
+| Layout geometry (sanitise/move/resize/snap, hostile floats, idempotent validation), `[layout]`/`[ascii]` config (round trip, hostile rectangles, one bad section resets only itself) | `focus-config` unit tests | [IMPL] M5 |
+| Theme parsing (strict identity, lenient look, clamps, contrast floor, hostile ids/names), built-ins all valid | `focus-config::theme` tests | [IMPL] M5 |
+| Theme catalogue (caps, odd names, symlinks/dirs never followed, oversize, id clashes, add/edit/remove detection, last-valid retention) | `focus-config::theme_store` tests with `tempfile` | [IMPL] M5 |
+| Layout in the UI: custom layout inside the band, scale/density bounds, headless dashboard frames at many sizes for every theme and extreme rectangles, editor keys, mouse drag move/resize/wild drag (egui headless context), theme cycling and fallback, reduced-motion not overridden, `Shift+Tab` | `focus-ui` unit tests | [IMPL] M5 |
 | `state.toml` schema, per-entry leniency, clamping, caps | `focus-config::state` unit tests | [IMPL] M2 |
 | Generic store for `state.toml` (round trip, quarantine isolation from config, size cap) | `focus-config/tests/store.rs` (`state_store`) | [IMPL] M2 |
 | Core ⇄ disk mapping, restart recovery through real TOML text | `app/src/persist.rs` tests | [IMPL] M2 |
@@ -74,6 +78,17 @@ Under Xvfb + llvmpipe (`VK_ICD_FILENAMES=…/lvp_icd.json`, `--windowed`, isolat
 `xdotool`: Tab through all four pages; `1`/`4` presets; `N` + typed name/duration + Enter; Space start; stopwatch Space/L;
 timer elapsing live (banner, Enter dismisses); app quit with a running timer, restarted after it expired → "ELAPSED WHILE
 AWAY" banner; `state.toml` inspected. Screenshots were reviewed by eye; there is no automated image comparison.
+
+### Linux visual run for M5 (what was actually exercised)
+
+Xvfb + llvmpipe Vulkan, `--windowed`, xdotool, isolated `FOCUS_CLOCK_CONFIG_DIR`. `C` cycled CHRONOS → AMBER (block ramp,
+double border) → ICE (rounded borders, larger text); a `neon.toml` written *while the app ran* appeared within the 2 s poll
+and was selectable; overwriting it with broken TOML kept the last valid NEON (notice logged). `L` opened the editor, a real
+mouse drag moved the clock panel, `2` + `Shift+Right` resized telemetry; quitting saved `mode = "custom"` with the new
+rectangles and `theme = "neon"` in `config.toml`. A second run with an all-black theme and a symlink to `/etc/passwd` in
+`themes/`: the theme was rejected with a contrast message shown in Settings, the symlink was skipped without being opened.
+Not exercised: `--fullscreen`, ICE/AMBER at high DPI, touch input, the Timers/Focus pages with a custom layout saved
+(by design they ignore it — covered by code, not by a screenshot).
 
 ## 4. Rendering verification
 
@@ -107,6 +122,9 @@ AWAY" banner; `state.toml` inspected. Screenshots were reviewed by eye; there is
 - [ ] **(M4)** Close the app during a running break and reopen before its deadline: the countdown continues; reopen after it: *missed*, back to idle.
 - [ ] **(M4)** Sessions completed just before and after local midnight land on the right days (today / −1 in the chart); near a DST change the streak is unbroken.
 - [ ] **(M4)** `Z` zen view on a high-DPI and a secondary monitor: only the countdown shows; `Esc` leaves it before it leaves fullscreen.
+- [ ] **(M5)** Layout editor on a high-DPI display and on a secondary monitor: dragging and the corner handle follow the pointer exactly; the saved layout survives a restart and a window resize (rectangles scale).
+- [ ] **(M5)** Create `%APPDATA%\FocusClock\themes\mytheme.toml` (copy of `assets/themes/amber.toml` with a new `id`) while the app runs: it appears in Settings/`C` within ~2 s; saving an edit re-themes live (check NTFS timestamp granularity); a half-saved file keeps the previous look.
+- [ ] **(M5)** A junction/symlink named `evil.toml` inside `themes\` is ignored (no notice, nothing loaded).
 - [ ] **(M3)** World page: offsets and day shift match a trusted reference for at least London, New York, Kolkata (+05:30) and Sydney on a date near a DST change.
 - [ ] **(M2)** `%APPDATA%\FocusClock\state.toml` is written and replaced atomically (no stray `.tmp` after exit); a hand-corrupted file is moved to `state.toml.corrupt` and the app still starts.
 - [ ] GPU backends: `WGPU_BACKEND=dx12` and `=vulkan` both render; remote-desktop (RDP) session starts (falls back to WARP/GL).

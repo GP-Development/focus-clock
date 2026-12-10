@@ -53,6 +53,14 @@ control is reachable by keyboard; (4) no default-looking widgets; (5) security-r
     **Zen view:** hides the status bar, side columns and key hints — only phase, countdown, progress and dots remain;
     `Z`, `Esc` or `Tab` leave it. A finished phase is still announced there (pulsing headline).
   * *World:* read-only; zones come from `[world]` in `config.toml`.
+* **Layout editor (M5, Clock page):** `L` (or Settings → EDIT LAYOUT) outlines the clock, telemetry and ASCII panels.
+  Drag a panel to move it, drag the square handle in its bottom-right corner to resize; or `1`/`2`/`3` select ·
+  arrows move · `Shift`+arrows resize · `R` reset to automatic · `L` or `Esc` finish. Moves snap to a 1/40 grid and panels
+  cannot leave the area between the status and hint bars. The hint bar is forced on while editing. The saved layout applies
+  to the Clock page only; the other pages always use the automatic layout.
+* **Themes (M5):** `C` cycles themes (Settings lists them too). Your own `.toml` themes in the `themes` folder next to
+  `config.toml` appear in the list and reload live when saved; problems are shown in Settings. A theme can change colours,
+  border style, spacing, text scale and the ASCII palette; `ASCII PALETTE` in Settings overrides the theme's ramp.
 * **Alerts:** a finished focus phase shows the same banner on every page except Focus (where the headline and sub-line pulse
   instead; `Enter`/click starts the next phase), and a `FOCUS 18:23 2/4` entry leads the clock-page ticker.
   An elapsed timer shows a pulsing banner under the status bar on *every* page until dismissed (`Enter` or click).

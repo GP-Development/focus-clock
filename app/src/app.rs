@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use eframe::CreationContext;
 use egui::{Context, ViewportCommand};
-use focus_config::{AppConfig, AppState, ConfigStore, HourFormat, Theme, TomlStore};
+use focus_config::{AppConfig, AppState, ConfigStore, HourFormat, Theme, ThemeCatalog, TomlStore};
 use focus_core::{
     ClockEngine, ClockWatch, ClockZone, FocusEngine, FocusSettings, FocusStats, JumpKind, Outcome,
     Stopwatch, SystemTimeSource, Tick, TimeFormat, TimerSet, WorldClock, WorldSpec,
@@ -20,6 +20,8 @@ use crate::repaint::{self, Ema, Governor, INTERACTIVE_WINDOW_S, PolicyInputs, Re
 
 /// Wait this long after the last change before writing the config (collapses slider drags into one write).
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
+/// How often the themes folder is checked for edits (hot reload). A poll of at most 32 `stat` calls.
+const THEME_POLL: Duration = Duration::from_secs(2);
 /// Everything `main` resolved before the window exists.
 #[derive(Debug)]
 pub struct Startup {
@@ -33,6 +35,8 @@ pub struct Startup {
     pub state: AppState,
     /// Where to persist the state; `None` when there is no safe directory.
     pub state_store: Option<TomlStore<AppState>>,
+    /// Built-in and user themes (user themes come from `themes/` next to `config.toml`).
+    pub themes: ThemeCatalog,
 }
 
 /// The eframe application.
@@ -42,6 +46,8 @@ pub struct FocusClockApp {
     store: Option<ConfigStore>,
     save_due: Option<Instant>,
     save_error_logged: bool,
+    themes: ThemeCatalog,
+    next_theme_poll: Instant,
 
     timers: TimerSet,
     stopwatch: Stopwatch,
@@ -75,7 +81,11 @@ impl std::fmt::Debug for FocusClockApp {
 impl FocusClockApp {
     /// Builds the app inside eframe's creation callback (the wgpu device exists by now).
     pub fn new(cc: &CreationContext<'_>, startup: Startup) -> Self {
-        let theme = Theme::resolve(&startup.config.theme);
+        let theme = startup
+            .themes
+            .get(&startup.config.theme)
+            .cloned()
+            .unwrap_or_else(|| Theme::resolve(&startup.config.theme));
         focus_ui::install(&cc.egui_ctx, &theme);
 
         let (adapter, backend) = match cc.wgpu_render_state.as_ref() {
@@ -129,12 +139,16 @@ impl FocusClockApp {
             notice = Some(notice.map_or(msg.clone(), |n| format!("{n} {msg}")));
         }
 
+        let mut dashboard = Dashboard::new(startup.config, theme, notice);
+        dashboard.set_themes(startup.themes.to_vec(), startup.themes.notices().to_vec());
         let mut app = Self {
             engine,
-            dashboard: Dashboard::new(startup.config, theme, notice),
+            dashboard,
             store: startup.store,
             save_due: None,
             save_error_logged: false,
+            themes: startup.themes,
+            next_theme_poll: Instant::now() + THEME_POLL,
             timers,
             stopwatch,
             focus,
@@ -308,6 +322,22 @@ impl FocusClockApp {
         }
     }
 
+    /// Hot reload: re-reads the themes folder when a file was added, edited or removed.
+    fn poll_themes(&mut self, ctx: &Context) {
+        let now = Instant::now();
+        if now >= self.next_theme_poll {
+            self.next_theme_poll = now + THEME_POLL;
+            if self.themes.refresh() {
+                tracing::info!("themes reloaded");
+                self.dashboard
+                    .set_themes(self.themes.to_vec(), self.themes.notices().to_vec());
+                self.dashboard.flash("THEMES RELOADED");
+            }
+        }
+        // Static displays only repaint once a second or a minute; make sure the poll still happens.
+        ctx.request_repaint_after(self.next_theme_poll.saturating_duration_since(now));
+    }
+
     fn mark_dirty(&mut self) {
         self.save_due = Some(Instant::now() + SAVE_DEBOUNCE);
         self.save_error_logged = false;
@@ -396,6 +426,7 @@ impl eframe::App for FocusClockApp {
         self.track_frame_time(&ctx);
 
         self.advance_engines();
+        self.poll_themes(&ctx);
         let clock = self.engine.snapshot();
         let (now, mono) = (clock.utc, self.engine.source().monotonic());
         let timer_views = self.timers.views(now);

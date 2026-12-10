@@ -1,0 +1,22 @@
+# AMBER — a warm monochrome phosphor look with double-line borders and a block-shaded ASCII scene.
+# Schema: docs/CONFIGURATION.md §3.
+id = "amber"
+name = "AMBER"
+
+[palette]
+background = "#0C0802"
+surface    = "#1A1204"
+primary    = "#FFC24B"
+accent     = "#FF9E2C"
+secondary  = "#A06D1E"
+grid       = "#3F2A0A"
+warning    = "#FF5A3C"
+
+[borders]
+style = "double"
+width = 1.0
+brackets = false
+
+[ascii]
+ramp = "blocks"
+tint = "accent"

@@ -114,6 +114,24 @@ device directly. A plugin system requires a dedicated threat-model update and AD
 | Panics outside tests | None added (`unwrap`/`expect` remain clippy-denied; no `#[allow]` added) |
 | Not verified | Windows behaviour (sleep/resume with a running phase, DST day buckets in a real zone, `state.toml` on NTFS); firewall/Procmon no-network check still outstanding |
 
+### M5 (layout & theme engine) — security steps taken
+
+| Step | Result |
+|---|---|
+| **No new dependencies** (`Cargo.toml`/`Cargo.lock` unchanged), no network code, no `unsafe`, no OS-API calls | ✔ `git diff` shows no manifest or lockfile change. Hot reload is a 2-second *poll* instead of adding the `notify` crate (ADR-0010) |
+| Threat review **before** writing code (ADR-0010) | New untrusted inputs: (a) `.toml` files in a `themes/` folder, (b) `[layout]`/`[ascii]` in `config.toml`. Risks considered: reading an unintended/huge/endless file, symlink tricks, flooding the folder, id spoofing of built-ins, a theme that makes the UI unreadable (and therefore unfixable), geometry that crashes or hides the UI, theme overriding reduced motion |
+| Theme folder reads | Fixed sub-directory of the absolute config dir (never a user-supplied path); names must match `[A-Za-z0-9_-]{1,64}.toml`; `symlink_metadata` so **symlinks, directories and devices are never opened**; ≤ 128 directory entries examined, ≤ 32 themes loaded (name-sorted ⇒ deterministic); each file read through a `take(16 KiB + 1)` reader, rejected if larger, must be UTF-8; the folder is never created or written. Tests: oversize, flood, odd names, symlink-to-file/`/dev/zero`/directory (unix), cap ordering |
+| Theme content | `id` 1–32 of `a-z 0-9 _ -`, unique, can never replace a built-in; `name` control-character-stripped and ≤ 32 chars (ESC-sequence test); palette strict `#RRGGBB`; look values clamped (scale 0.8–1.5, width 0.5–4, density 0.6–1.6, speed 0.25–2); NaN/∞ reset; malformed optional sections fall back individually; parse-error text truncated to 120 chars in notices |
+| **Readability floor** | `primary` and `accent` must contrast ≥ 3:1 with `background` (WCAG formula, unit-tested incl. 21:1/1:1 extremes) or the theme is rejected — a theme cannot hide the only UI that switches themes. Seen in a real run: an all-black theme was refused with the reason shown in Settings |
+| Reduced motion is user-owned | A theme's animation speed *multiplies* the user's; user speed `0` stays `0` (test) |
+| Layout geometry | Persisted as band fractions; sanitised on load and on every edit: non-finite → default, minimum size, forced inside the band, 4-decimal rounding; idempotent validation (test). Hostile inputs tested: `NaN`, `±inf`, `1e300`, negative sizes, off-band positions; a 5000-px wild drag; pure-UI frames rendered with minimum and maximum rectangles at 640×400 … 4K without panic |
+| Failure modes | Broken theme edit ⇒ last valid version kept + notice (seen in a real run); missing theme ⇒ CHRONOS shown, saved choice **not** overwritten; bad `[layout]` section ⇒ only that section resets |
+| Edit mode cannot lose data | Opening the layout editor changes nothing (test); the first edit freezes the current automatic layout so there is no jump; `R`/Settings reset returns to automatic |
+| **Bug found by testing, fixed:** resize slid the panel | Growing a panel past the band edge clamped its width and then moved its *position* (the sanitiser's order of operations). Resize now caps the width at the band edge first; test added |
+| **Pre-existing bug found by testing, fixed:** `Shift+Tab` paged forward | egui's key matching ignores an extra Shift, so the plain-`Tab` branch (checked first) consumed `Shift+Tab`. Order swapped; regression test. The new `Shift+arrow` resize had the same trap and uses the same ordering |
+| Panics outside tests | None added (`unwrap`/`expect` remain clippy-denied; no `#[allow]` added — clippy's `field_reassign_with_default` in new tests was fixed in the tests instead) |
+| Not verified | Windows: NTFS mtime granularity for hot reload (size is also compared, so edits that change the size are always seen), junction/reparse-point behaviour in `themes/`, `%APPDATA%` ACLs; a deliberately malicious *binary* theme was only tested through the garbage-bytes/UTF-8 cases |
+
 ## 7. Reporting
 
 Private project: report issues directly to the maintainer. If published, add a `SECURITY` contact here.

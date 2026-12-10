@@ -1,6 +1,7 @@
 //! Terminal-style panel chrome: translucent surface, hairline border, corner brackets, and a title header.
 
 use egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, StrokeKind, vec2};
+use focus_config::BorderKind;
 
 use crate::style::{UiColors, bold};
 
@@ -12,11 +13,24 @@ pub fn draw_panel(
     colors: &UiColors,
     unit: f32,
 ) -> Rect {
-    painter.rect_filled(rect, 0.0, UiColors::fade(colors.surface, 0.72));
-    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, colors.grid), StrokeKind::Inside);
-    corner_brackets(painter, rect, colors.accent, unit);
+    let look = colors.look;
+    let radius = if look.border == BorderKind::Rounded {
+        6.0 * unit
+    } else {
+        0.0
+    };
+    let line = Stroke::new((look.border_width * unit).max(0.75), colors.grid);
+    painter.rect_filled(rect, radius, UiColors::fade(colors.surface, 0.72));
+    painter.rect_stroke(rect, radius, line, StrokeKind::Inside);
+    if look.border == BorderKind::Double {
+        let inner = rect.shrink((4.0 * unit).max(3.0));
+        painter.rect_stroke(inner, 0.0, line, StrokeKind::Inside);
+    }
+    if look.brackets {
+        corner_brackets(painter, rect, colors.accent, unit);
+    }
 
-    let pad = 14.0 * unit;
+    let pad = 14.0 * unit * look.density;
     let header_h = 26.0 * unit;
     painter.text(
         Pos2::new(rect.min.x + pad, rect.min.y + header_h * 0.5 + 2.0 * unit),

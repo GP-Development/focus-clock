@@ -93,6 +93,6 @@ pub fn draw(painter: &Painter, rect: Rect, v: &AsciiView<'_>) {
         &font,
         cell,
         UiColors::fade(c.grid, 1.0),
-        c.primary,
+        c.ascii_tint,
     );
 }

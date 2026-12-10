@@ -19,7 +19,7 @@ focus-clock/
 ├── crates/
 │   ├── focus-core/           time sources, clock engine, day/year progress, formatting      [IMPL]
 │   ├── focus-ascii/          ASCII engine: ramps, grids, box drawing, procedural scenes     [IMPL]
-│   ├── focus-config/         schema, validation, themes, atomic persistence                 [IMPL]
+│   ├── focus-config/         schema, validation, themes + user-theme catalogue, layout, atomic persistence [IMPL]
 │   ├── focus-platform/       per-user directories; future Windows-only integration          [PART]
 │   ├── focus-renderer/       WGSL pipelines + egui-wgpu paint callbacks                     [IMPL]
 │   └── focus-ui/             CHRONOS dashboard, widgets, settings overlay, input mapping     [IMPL]

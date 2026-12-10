@@ -1,7 +1,7 @@
 //! Fonts, colours and the egui style for the CHRONOS look.
 
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle};
-use focus_config::{Palette, Rgb};
+use focus_config::{BorderKind, Palette, Rgb, Theme, TintRole};
 
 /// Name of the bundled regular face.
 const MONO_REGULAR: &str = "JetBrainsMono-Regular";
@@ -56,8 +56,32 @@ pub fn install_fonts(ctx: &Context) {
     ctx.set_fonts(fonts);
 }
 
-/// Palette converted to egui colours, plus small helpers. Derived once per theme change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The non-colour part of a theme as the widgets need it (borders, spacing). Derived once per theme change.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look {
+    /// Panel border style.
+    pub border: BorderKind,
+    /// Border line width in points at 1080p.
+    pub border_width: f32,
+    /// Corner brackets on panels.
+    pub brackets: bool,
+    /// Multiplier for panel padding.
+    pub density: f32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            border: BorderKind::Square,
+            border_width: 1.0,
+            brackets: true,
+            density: 1.0,
+        }
+    }
+}
+
+/// Palette converted to egui colours plus the theme's [`Look`]. Derived once per theme change.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UiColors {
     /// Window background.
     pub background: Color32,
@@ -73,6 +97,10 @@ pub struct UiColors {
     pub grid: Color32,
     /// Warnings.
     pub warning: Color32,
+    /// Bright end of the ASCII scene (the theme's `[ascii] tint` role).
+    pub ascii_tint: Color32,
+    /// Borders and spacing.
+    pub look: Look,
 }
 
 fn c32(c: Rgb) -> Color32 {
@@ -80,7 +108,25 @@ fn c32(c: Rgb) -> Color32 {
 }
 
 impl UiColors {
-    /// Converts a theme palette.
+    /// Converts a theme: palette, borders, spacing and the ASCII tint.
+    #[must_use]
+    pub fn from_theme(t: &Theme) -> Self {
+        let mut c = Self::from_palette(&t.palette);
+        c.ascii_tint = match t.ascii.tint {
+            TintRole::Primary => c.primary,
+            TintRole::Accent => c.accent,
+            TintRole::Secondary => c.secondary,
+        };
+        c.look = Look {
+            border: t.borders.style,
+            border_width: t.borders.width as f32,
+            brackets: t.borders.brackets,
+            density: t.spacing.density as f32,
+        };
+        c
+    }
+
+    /// Converts a palette alone (default look).
     #[must_use]
     pub fn from_palette(p: &Palette) -> Self {
         Self {
@@ -91,6 +137,8 @@ impl UiColors {
             secondary: c32(p.secondary),
             grid: c32(p.grid),
             warning: c32(p.warning),
+            ascii_tint: c32(p.primary),
+            look: Look::default(),
         }
     }
 

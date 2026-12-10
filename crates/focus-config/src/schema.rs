@@ -6,7 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::theme::DEFAULT_THEME_ID;
+use crate::layout::LayoutConfig;
+use crate::theme::{DEFAULT_THEME_ID, RampId};
 
 /// The schema version this build writes and fully understands.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -173,6 +174,73 @@ impl Default for PanelsConfig {
     }
 }
 
+/// Which character ramp the ASCII panel shades with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RampChoice {
+    /// Use the active theme's ramp.
+    #[default]
+    Theme,
+    /// ` .:-=+*#%@`
+    Standard,
+    /// 70-level detailed ramp.
+    Fine,
+    /// Unicode shade blocks.
+    Blocks,
+    /// Soft dots.
+    Dots,
+}
+
+impl RampChoice {
+    /// Every choice, in menu order.
+    pub const ALL: [Self; 5] = [
+        Self::Theme,
+        Self::Standard,
+        Self::Fine,
+        Self::Blocks,
+        Self::Dots,
+    ];
+
+    /// Upper-case label.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Theme => "THEME",
+            Self::Standard => "STANDARD",
+            Self::Fine => "FINE",
+            Self::Blocks => "BLOCKS",
+            Self::Dots => "DOTS",
+        }
+    }
+
+    /// The next choice, wrapping.
+    #[must_use]
+    pub fn next(self) -> Self {
+        let i = Self::ALL.iter().position(|c| *c == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+
+    /// The concrete ramp: this choice, or the theme's when `Theme`.
+    #[must_use]
+    pub fn resolve(self, theme: RampId) -> RampId {
+        match self {
+            Self::Theme => theme,
+            Self::Standard => RampId::Standard,
+            Self::Fine => RampId::Fine,
+            Self::Blocks => RampId::Blocks,
+            Self::Dots => RampId::Dots,
+        }
+    }
+}
+
+/// `[ascii]` — ASCII panel appearance (M5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AsciiConfig {
+    /// Character ramp (`"theme"` follows the theme).
+    pub ramp: RampChoice,
+}
+
 /// Most world-clock entries kept.
 pub const MAX_WORLD_ZONES: usize = 12;
 /// Most timer presets kept.
@@ -317,6 +385,10 @@ pub struct AppConfig {
     pub effects: EffectsConfig,
     /// Panels section.
     pub panels: PanelsConfig,
+    /// ASCII panel appearance (M5).
+    pub ascii: AsciiConfig,
+    /// Clock-page panel layout (M5).
+    pub layout: LayoutConfig,
     /// World clock section.
     pub world: WorldConfig,
     /// Timers section.
@@ -335,6 +407,8 @@ impl Default for AppConfig {
             performance: PerformanceConfig::default(),
             effects: EffectsConfig::default(),
             panels: PanelsConfig::default(),
+            ascii: AsciiConfig::default(),
+            layout: LayoutConfig::default(),
             world: WorldConfig::default(),
             timers: TimersConfig::default(),
             focus: FocusConfig::default(),
@@ -352,7 +426,7 @@ pub struct Correction {
 }
 
 /// Top-level keys this build understands (others are ignored, for forward compatibility).
-const KNOWN_KEYS: [&str; 10] = [
+const KNOWN_KEYS: [&str; 12] = [
     "schema_version",
     "theme",
     "display",
@@ -360,6 +434,8 @@ const KNOWN_KEYS: [&str; 10] = [
     "performance",
     "effects",
     "panels",
+    "ascii",
+    "layout",
     "world",
     "timers",
     "focus",
@@ -405,6 +481,8 @@ impl AppConfig {
         cfg.performance = section(&table, "performance", &mut corrections);
         cfg.effects = section(&table, "effects", &mut corrections);
         cfg.panels = section(&table, "panels", &mut corrections);
+        cfg.ascii = section(&table, "ascii", &mut corrections);
+        cfg.layout = section(&table, "layout", &mut corrections);
         cfg.world = section(&table, "world", &mut corrections);
         cfg.timers = section(&table, "timers", &mut corrections);
         cfg.focus = section(&table, "focus", &mut corrections);
@@ -496,6 +574,7 @@ impl AppConfig {
             "effects.animation_speed",
             &mut out,
         );
+        self.layout.validate(&mut out);
         validate_world(&mut self.world, &mut out);
         validate_timers(&mut self.timers, &mut out);
         validate_focus(&mut self.focus, &mut out);
@@ -645,7 +724,7 @@ fn validate_focus(f: &mut FocusConfig, out: &mut Vec<Correction>) {
     );
 }
 
-fn correction(field: &str, note: &str) -> Correction {
+pub(crate) fn correction(field: &str, note: &str) -> Correction {
     Correction {
         field: field.to_owned(),
         note: note.to_owned(),
@@ -653,7 +732,7 @@ fn correction(field: &str, note: &str) -> Correction {
 }
 
 /// Deserialises `table[key]` as `T`, or returns `T::default()` (recording a correction) if it is malformed.
-fn section<T>(table: &toml::Table, key: &str, corrections: &mut Vec<Correction>) -> T
+pub(crate) fn section<T>(table: &toml::Table, key: &str, corrections: &mut Vec<Correction>) -> T
 where
     T: for<'de> Deserialize<'de> + Default,
 {
@@ -676,7 +755,14 @@ fn first_line(s: &str) -> &str {
     s.lines().next().unwrap_or("")
 }
 
-fn clamp(v: &mut f64, min: f64, max: f64, default: f64, field: &str, out: &mut Vec<Correction>) {
+pub(crate) fn clamp(
+    v: &mut f64,
+    min: f64,
+    max: f64,
+    default: f64,
+    field: &str,
+    out: &mut Vec<Correction>,
+) {
     if !v.is_finite() {
         out.push(correction(
             field,
@@ -961,5 +1047,88 @@ zones = [
         let (back, notes) = AppConfig::from_toml_str(&text).unwrap();
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(back, cfg);
+    }
+
+    #[test]
+    fn layout_and_ascii_defaults_round_trip() {
+        let cfg = AppConfig::default();
+        let text = cfg.to_toml_string().unwrap();
+        assert!(
+            text.contains("[layout]") && text.contains("[ascii]"),
+            "{text}"
+        );
+        let (back, c) = AppConfig::from_toml_str(&text).unwrap();
+        assert!(c.is_empty(), "{c:?}");
+        assert_eq!(back, cfg);
+    }
+
+    #[test]
+    fn saved_layout_loads_and_hand_edited_values_are_human_readable() {
+        let doc = r#"
+            [layout]
+            mode = "custom"
+            clock = { x = 0.25, y = 0.1, w = 0.5, h = 0.8 }
+            [ascii]
+            ramp = "blocks"
+        "#;
+        let (cfg, c) = AppConfig::from_toml_str(doc).unwrap();
+        assert!(c.is_empty(), "{c:?}");
+        assert_eq!(cfg.layout.mode, crate::LayoutMode::Custom);
+        assert_eq!(cfg.layout.clock.x, 0.25);
+        assert_eq!(cfg.ascii.ramp, RampChoice::Blocks);
+        let text = cfg.to_toml_string().unwrap();
+        assert!(text.contains("x = 0.25"), "{text}");
+    }
+
+    #[test]
+    fn hostile_layout_rectangles_are_clamped_not_trusted() {
+        let doc = r#"
+            [layout]
+            mode = "custom"
+            clock = { x = -9.0, y = 1e300, w = 0.0, h = 1e300 }
+            telemetry = { x = nan, y = inf, w = -inf, h = nan }
+            ascii = { x = 0.95, y = 0.95, w = 0.5, h = 0.5 }
+        "#;
+        let (cfg, c) = AppConfig::from_toml_str(doc).unwrap();
+        for id in crate::PanelId::ALL {
+            assert!(
+                cfg.layout.rect(id).is_valid(),
+                "{id:?}: {:?}",
+                cfg.layout.rect(id)
+            );
+        }
+        assert_eq!(
+            c.iter().filter(|c| c.field.starts_with("layout.")).count(),
+            3,
+            "{c:?}"
+        );
+    }
+
+    #[test]
+    fn malformed_layout_or_ascii_sections_reset_only_themselves() {
+        let doc = r#"
+            [effects]
+            grid = 0.3
+            [layout]
+            mode = "sideways"
+            [ascii]
+            ramp = 7
+        "#;
+        let (cfg, c) = AppConfig::from_toml_str(doc).unwrap();
+        assert_eq!(cfg.layout, crate::LayoutConfig::default());
+        assert_eq!(cfg.ascii, AsciiConfig::default());
+        assert_eq!(cfg.effects.grid, 0.3, "other sections survive");
+        assert_eq!(c.len(), 2, "{c:?}");
+    }
+
+    #[test]
+    fn ramp_choice_cycles_and_resolves() {
+        let mut r = RampChoice::Theme;
+        for _ in 0..RampChoice::ALL.len() {
+            r = r.next();
+        }
+        assert_eq!(r, RampChoice::Theme);
+        assert_eq!(RampChoice::Theme.resolve(RampId::Fine), RampId::Fine);
+        assert_eq!(RampChoice::Dots.resolve(RampId::Fine), RampId::Dots);
     }
 }
