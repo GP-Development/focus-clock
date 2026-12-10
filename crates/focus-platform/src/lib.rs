@@ -1,10 +1,11 @@
 //! # focus-platform
 //!
 //! The only crate allowed to talk to the operating system directly (ARCHITECTURE.md §3).
-//! Milestone 1 needs just two things, both implemented with safe `std` plus one tiny, widely used crate:
+//! Milestone 1 needs just one thing, implemented with safe `std` only:
 //!
 //! * [`config_dir`]: where per-user data lives (validated, absolute).
-//! * [`system_timezone_name`]: the OS's IANA zone name, for display only.
+//!
+//! The system time zone is read by `focus-core` through jiff (ADR-0005), not here.
 //!
 //! Windows-specific APIs (power events, execution state, toasts…) are planned and will be added here
 //! behind safe wrappers — see `docs/WINDOWS_INTEGRATION.md`.
@@ -76,25 +77,6 @@ pub fn resolve_config_dir(os: Os, env: &dyn Fn(&str) -> Option<OsString>) -> Opt
             .or_else(|| absolute("HOME").map(|p| p.join(".config")))
             .map(|p| p.join("focus-clock")),
     }
-}
-
-/// The OS's IANA time-zone name (e.g. `Europe/London`) if it can be determined and looks sane.
-///
-/// Used for display only; the clock itself follows the OS zone via jiff's `TimeZone::system()`.
-#[must_use]
-pub fn system_timezone_name() -> Option<String> {
-    iana_time_zone::get_timezone()
-        .ok()
-        .filter(|n| is_plausible_zone_name(n))
-}
-
-/// Defence in depth: the name is shown in the UI, so accept only short IANA-looking identifiers.
-fn is_plausible_zone_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+'))
 }
 
 #[cfg(test)]
@@ -172,29 +154,5 @@ mod tests {
     fn nothing_set_means_none() {
         assert_eq!(resolve_config_dir(Os::Unix, &env(&[])), None);
         assert_eq!(resolve_config_dir(Os::Windows, &env(&[])), None);
-    }
-
-    #[test]
-    fn zone_name_validation() {
-        for ok in [
-            "Europe/London",
-            "America/Argentina/Buenos_Aires",
-            "Etc/GMT+5",
-            "UTC",
-        ] {
-            assert!(is_plausible_zone_name(ok), "{ok}");
-        }
-        for bad in [
-            "",
-            "a b",
-            "x\ny",
-            "../../etc",
-            &"z".repeat(65),
-            "Zone;rm",
-            "Ünï",
-        ] {
-            // "../../etc" has dots, which IANA names never contain.
-            assert!(!is_plausible_zone_name(bad), "{bad:?}");
-        }
     }
 }

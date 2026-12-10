@@ -47,38 +47,39 @@ Linux visual check (no GPU): `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.j
 - Dependency versions only in root `Cargo.toml`. egui/eframe/egui-wgpu/epaint **and wgpu 30** move together.
 - Animation is a function of accumulated time, never frame count. Tests use `ManualTimeSource`.
 - Docs are part of the change: update the relevant `docs/*.md`, and add an ADR (`docs/decisions/`) for architectural decisions.
-- Do not commit/push unless asked. Branch: `claude/focus-clock-bootstrap-4o31iy`. Do not open PRs unless asked.
+- Do not commit/push unless asked. Work branch for the current session: `claude/peaceful-lamport-c8s2h0` (the earlier bootstrap branch is merged). Do not open PRs unless asked.
 
 ## F. Current project state
-**M0 done. M1 (Visual Foundation) implemented.** Everything in the M1 list works on Linux under software Vulkan:
-clock, date, DST-aware progress, CHRONOS theme, bundled font, ASCII panel, shader background, settings overlay (F1),
-HUD (F3), profile cycling (P), config persistence. Nothing is committed yet.
+**M0 done. M1 (Visual Foundation) done and merged to the default branch (PR #1).** Works on Linux under software
+Vulkan: clock, date, DST-aware progress, CHRONOS theme, bundled font, ASCII panel, shader background, settings overlay
+(F1), HUD (F3), profile cycling (P), config persistence. Post-merge, the system zone label now comes from jiff
+(`iana-time-zone` removed) — that change is in the working tree, uncommitted. Next milestone: M2.
 
-## G. Verification status (run 2026-12-10, Linux container)
+## G. Verification status (Linux checks re-run 2026-12-10 after the zone-label change)
 | Check | Result |
 |---|---|
 | `cargo fmt --all --check` | pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | pass |
-| `cargo test --workspace` | pass — 137 tests (ascii 23, app 16, config 21+11, core 36, platform 7, renderer 6, ui 17) |
-| `cargo audit` | 0 vulnerabilities, 0 warnings (after the chrono → jiff switch, ADR-0005) |
+| `cargo test --workspace` | pass — 137 tests (ascii 23, app 16, config 21+11, core 37, platform 6, renderer 6, ui 17) |
+| `cargo audit` | 0 vulnerabilities, 0 warnings (351 packages) |
 | `cargo deny check` | advisories/bans/licenses/sources ok |
-| `cargo build --release -p focus-clock` | pass (Linux; 14.2 MB ELF after jiff switch, was 15.8 MB; Windows exe size not measured) |
+| `cargo build --release -p focus-clock` | last run before the zone-label change: pass (Linux; 14.2 MB ELF); not re-run since |
 | `cargo check --target x86_64-pc-windows-gnu` | pass (type-check of `cfg(windows)` paths only; no link) |
-| Real run | Xvfb + llvmpipe Vulkan: renders, F1/F3/P work, config saved; `TZ=Pacific/Auckland` run showed correct +13:00 / DST ACTIVE / day progress |
-| **Not verified** | Windows runtime, DX12 backend, MSVC link/release exe, real-GPU frame times, true borderless fullscreen, mouse input, high-DPI, multi-monitor |
+| Real run (Linux) | Earlier: Xvfb + llvmpipe Vulkan renders, F1/F3/P work, config saved. Not re-run after the zone-label change; the label itself was probed via the core system-zone path (Auckland / London / hostile `TZ`) |
+| **Windows 11 (owner-reported, manual)** | Owner confirmed: a successful Rust build runs; fullscreen toggle, high-DPI scaling and multi-monitor all work. Not recorded: toolchain (MSVC vs GNU unconfirmed), GPU/backend, exact scaling factors, frame times — nothing was measured or logged |
+| **Not verified** | MSVC link/release exe specifically, DX12 confirmed as the active backend, real-GPU frame times, Windows time-zone lookup path, firewall/Procmon check that no network is used |
 
 ## H. Known limitations
 - Time zones use jiff with a **bundled** IANA database (ADR-0005). Tz rule updates arrive only via `cargo update -p jiff-tzdb` — do this before each release. The Windows zone lookup (`GetDynamicTimeZoneInformation` inside jiff) is compiled for the Windows target but never run.
-- Zone *label* (from `iana-time-zone`) and *offset* (from jiff) have different sources; they can disagree (seen under `TZ=Pacific/Auckland`). Fix: take the label from `TimeZone::system().iana_name()` (ADR-0005 follow-up).
 - wgpu pinned to 30 because egui-wgpu 0.38 requires it (crates.io has 31).
 - Governor lowered the frame cap to 30 FPS under llvmpipe (software rendering is slow) — expected, not a bug.
 - `--fullscreen` untestable without a window manager; Windows behaviour is by-design only.
 - Windows exe has no embedded icon resource/manifest yet (runtime window icon is procedural). See `docs/WINDOWS_INTEGRATION.md`.
 
 ## I. Next tasks
-1. Build and run on real Windows 11 (MSVC): confirm DX12 init, fullscreen toggle, DPI, multi-monitor; fix anything found.
-2. Commit M1 (when the owner asks), then M2 Timers & Stopwatch (`docs/DEVELOPMENT_ROADMAP.md`).
-3. Single source of truth for the system zone label (see Known limitations).
+1. Commit the zone-label change (when the owner asks).
+2. Windows follow-up: confirm which toolchain/backend the owner's build used (MSVC + DX12), and that the zone label is right on Windows (the jiff `GetDynamicTimeZoneInformation` path has now run only if the owner looked at it — ask).
+3. M2 Timers & Stopwatch (`docs/DEVELOPMENT_ROADMAP.md`): plan first; anything persisted needs validation, caps and clamping.
 
 ## J. Prohibited shortcuts
 - Don't weaken lints, skip/quarantine tests, or `#[allow]` to get green. Don't add `unsafe`.

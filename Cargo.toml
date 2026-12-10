@@ -45,9 +45,6 @@ glam = "0.34"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 
-# --- Platform ---
-iana-time-zone = "0.1"
-
 # --- Test only ---
 tempfile = "3"
 

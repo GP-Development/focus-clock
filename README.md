@@ -70,7 +70,7 @@ app/                 binary: window, event loop, repaint governor, CLI, logging
 crates/focus-core/   time model, DST-aware progress, formatting (pure, no GUI/IO)
 crates/focus-ascii/  ASCII grids, ramps, box drawing, banner, orbit scene (pure)
 crates/focus-config/ schema, theme, load/save/quarantine
-crates/focus-platform/ the only crate that talks to the OS (config dir, time zone)
+crates/focus-platform/ the only crate that talks to the OS (config dir)
 crates/focus-renderer/ WGSL pipeline + egui paint callbacks
 crates/focus-ui/     layout, widgets, panels, dashboard, settings
 assets/              fonts, theme, shader, ASCII art
