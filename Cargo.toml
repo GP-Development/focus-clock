@@ -1,0 +1,88 @@
+# Focus Clock — Cargo workspace root (virtual manifest).
+# Architecture: docs/ARCHITECTURE.md. Dependency rationale: docs/DEPENDENCIES.md.
+
+[workspace]
+resolver = "3"
+members = [
+    "app",
+    "crates/focus-core",
+    "crates/focus-ascii",
+    "crates/focus-config",
+    "crates/focus-platform",
+    "crates/focus-renderer",
+    "crates/focus-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+authors = ["Focus Clock contributors"]
+repository = "https://github.com/gp-development/focus-clock"
+publish = false
+
+# Every external dependency is declared here exactly once, with its version.
+# Member crates reference them with `dep.workspace = true`.
+# Adding or bumping an entry requires a docs/DEPENDENCIES.md update (see CLAUDE.md).
+[workspace.dependencies]
+# --- GUI / GPU stack. These four MUST move together: egui-wgpu 0.38 requires wgpu ^30. ---
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
+egui = { version = "0.38", default-features = false }
+egui-wgpu = { version = "0.38", default-features = false }
+wgpu = { version = "30", default-features = false, features = ["wgsl"] }
+# Dev-only: validates WGSL shaders in unit tests without needing a GPU. Must match wgpu's naga major.
+naga = { version = "30", default-features = false, features = ["wgsl-in"] }
+
+# --- Domain ---
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono-tz = "0.10"
+glam = "0.34"
+
+# --- Config / serialization ---
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+# --- Platform ---
+iana-time-zone = "0.1"
+
+# --- Test only ---
+tempfile = "3"
+
+# --- Diagnostics ---
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+
+# --- Internal crates ---
+focus-core = { path = "crates/focus-core" }
+focus-ascii = { path = "crates/focus-ascii" }
+focus-config = { path = "crates/focus-config" }
+focus-platform = { path = "crates/focus-platform" }
+focus-renderer = { path = "crates/focus-renderer" }
+focus-ui = { path = "crates/focus-ui" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+[profile.dev]
+opt-level = 1            # egui/wgpu are unusably slow at opt-level 0
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

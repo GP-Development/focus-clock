@@ -1,0 +1,15 @@
+[package]
+name = "focus-platform"
+description = "Focus Clock OS integration: per-user data directories. Windows-specific APIs live here."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+iana-time-zone.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

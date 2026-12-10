@@ -1,0 +1,14 @@
+# CHRONOS — the default Focus Clock theme.
+# Near-black backgrounds, muted green phosphor highlights, pale-green primary type.
+# Schema: docs/CONFIGURATION.md §3. Colours are "#RRGGBB".
+id = "chronos"
+name = "CHRONOS"
+
+[palette]
+background = "#080D10"
+surface    = "#101B19"
+primary    = "#D5F2D6"
+accent     = "#A7D6A0"
+secondary  = "#66847D"
+grid       = "#244039"
+warning    = "#E8B66B"

@@ -1,0 +1,82 @@
+# Testing
+
+## 1. Quality gate (must pass before every commit)
+
+```bash
+cargo fmt --all --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release          # when touching dependencies, features, profiles or shaders
+```
+
+Security gate (before dependency changes and before releases): `cargo audit`, `cargo deny check`
+(config in `deny.toml`). See [SECURITY.md](SECURITY.md).
+
+Windows type-check from Linux (catches `cfg(windows)` mistakes; does not link or run):
+`rustup target add x86_64-pc-windows-gnu && cargo check --workspace --target x86_64-pc-windows-gnu`.
+
+## 2. Principles
+
+* **Never read the real clock in a test.** Use `ManualTimeSource`; construct instants explicitly.
+* Test pure logic where it lives (`focus-core`, `focus-ascii`, `focus-config`, app `repaint` policy) — no GPU, no window.
+* Deterministic: no `rand`, no sleeping, no sensitive dependence on locale or the machine's time zone
+  (use `ClockZone::Iana(...)`, never `ClockZone::System`, in assertions).
+* Config tests use unique directories under the OS temp dir (`tempfile`), never the real user config dir.
+* A bug fix lands with a regression test.
+
+## 3. Coverage map
+
+| Area (brief requirement) | Where | Status |
+|---|---|---|
+| Clock accuracy / formatting | `focus-core` unit tests (12/24 h, midnight, noon, ms) | [IMPL] |
+| Time-zone conversion | `focus-core` (UTC↔Europe/London, Asia/Kolkata +05:30, Australia/Lord_Howe 30-min DST) | [IMPL] |
+| DST transitions | `focus-core` (New York 23 h/25 h days, Havana midnight gap, ambiguity at fall-back) | [IMPL] |
+| Next-tick scheduling | `focus-core` | [IMPL] |
+| Configuration validation | `focus-config` unit tests (clamp, NaN, enums) | [IMPL] |
+| Persistence, corruption recovery, atomic save | `focus-config/tests/store.rs` | [IMPL] |
+| Theme parsing, CHRONOS palette equals spec | `focus-config` | [IMPL] |
+| ASCII engine determinism, ramps, bars, box drawing | `focus-ascii` | [IMPL] |
+| Shader validity (WGSL parse + validate) and uniform layout size | `focus-renderer` (naga, no GPU) | [IMPL] |
+| Repaint/performance-profile policy | `app/src/repaint.rs` unit tests | [IMPL] |
+| Directory resolution/validation | `focus-platform` unit tests | [IMPL] |
+| Timers, stopwatch, focus state machines | — | [PLAN] M2/M4 |
+| Rendering initialisation (real device) | manual §5; automated headless GPU test **[PLAN]** (needs lavapipe/WARP in CI) | [MANUAL] |
+| Window lifecycle, display changes, sleep/resume | manual §6 | [MANUAL] |
+
+## 4. Rendering verification
+
+1. **Static:** every WGSL file must pass `naga` parse + validation in unit tests (no GPU needed).
+2. **Smoke:** run the app (software Vulkan via lavapipe works on Linux CI/Xvfb: `VK_ICD_FILENAMES=… cargo run`) and capture a screenshot.
+3. **Golden images:** **[PLAN]** render the dashboard headlessly at fixed time/size and compare with a tolerance; goldens
+   will live in `crates/focus-ui/tests/golden/`. Not implemented in M1 because shader output differs per driver.
+
+## 5. Manual smoke checklist (any OS)
+
+- [ ] Launches to fullscreen (or window) without panic; no console window in release on Windows.
+- [ ] Digits advance once per second, in step with the OS clock (compare with the taskbar clock).
+- [ ] `F11`, `Alt+Enter`, double-click toggle fullscreen; `Esc` leaves fullscreen; `Ctrl+Q` quits.
+- [ ] Settings overlay opens (`F1`/gear), every control reachable via `Tab`, changes apply instantly and persist across restart.
+- [ ] Each effect slider at 0 disables the effect; background off → plain `background` colour.
+- [ ] Idle CPU in Ambient profile is near zero (Task Manager).
+- [ ] Corrupt `config.toml` (write garbage) → app starts, shows recovery notice, `config.toml.corrupt` exists.
+
+## 6. Windows-specific manual checklist (not automatable in M1)
+
+- [ ] Borderless fullscreen on primary and secondary monitors; no taskbar flash.
+- [ ] Change display resolution / scaling (100 %→150 %) while running: layout adapts, no crash, text crisp.
+- [ ] Move window between monitors with different DPI.
+- [ ] Sleep and resume: clock shows correct time immediately; animation resumes.
+- [ ] Change system time and time zone while running: digits and day-progress follow within 1 s.
+- [ ] Cross a DST change (use a test VM or set the clock near the transition): day progress stays continuous.
+- [ ] GPU backends: `WGPU_BACKEND=dx12` and `=vulkan` both render; remote-desktop (RDP) session starts (falls back to WARP/GL).
+
+## 7. Performance testing
+
+See [PERFORMANCE.md](PERFORMANCE.md): frame-time HUD (F3), idle wake-up counting, and profiling recipes.
+
+## 8. Known limitations of the bootstrap environment
+
+The bootstrap ran in a Linux container. Windows-only paths were *type-checked* for `x86_64-pc-windows-gnu` but not
+executed; the MSVC release build, DirectX 12 rendering and all items in §6 are unverified. GPU rendering was verified
+only to the extent described in the status section of CLAUDE.md.

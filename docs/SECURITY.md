@@ -1,0 +1,73 @@
+# Security
+
+Security is the project's first priority; every other concern ranks below it. This document lists the **threat model,
+the controls in place, and a log of the security steps taken** so they are auditable.
+
+## 1. Threat model
+
+Focus Clock is an offline, single-user desktop app. It has **no network code, no server, no accounts, no telemetry and
+executes no user-supplied code**. Remaining attack surface:
+
+| Asset / entry point | Threat | Control |
+|---|---|---|
+| `config.toml` (and future `state.toml`, themes) | malformed/oversized/malicious file → crash, memory exhaustion, bad values | size cap 256 KiB, strict serde parse, post-parse validation/clamping, quarantine on failure, no `unsafe`, no path fields read from the file |
+| Per-user directory path | env-var hijack / relative path → writes in unexpected place | path must be absolute; only fixed file names joined (no user-controlled file names); `FOCUS_CLOCK_CONFIG_DIR` override documented |
+| Config writes | partial write on crash, symlink races | write temp in same dir + atomic rename; no following of user-supplied paths |
+| Dependencies (supply chain) | malicious/vulnerable crate | minimal set, workspace-pinned, `Cargo.lock` committed, `cargo audit` + `cargo deny` (advisories, licences, bans, sources = crates.io only), `--locked` builds |
+| Bundled assets (font) | tampered font | SHA-256 recorded in DEPENDENCIES.md; downloaded from the upstream release, licence file kept |
+| Shaders (GPU) | invalid/hostile shader | shaders are first-party, embedded, validated by naga in tests; no runtime shader loading |
+| Memory safety | UB | `unsafe_code = "forbid"` workspace-wide (see §3) |
+| Release binary | accidental info leak | `strip = "symbols"`, no embedded secrets (none exist), no logs to disk yet |
+| Future plugins | arbitrary code | out of scope for v1 — see §5 |
+
+Out of scope: a malicious local user with write access to the user's profile (they can already do anything as that user);
+a compromised OS or GPU driver.
+
+## 2. Principles enforced
+
+1. **No network.** No HTTP client, no sockets, no update checker, no crash reporter. Adding any requires an ADR and explicit user approval.
+2. **No telemetry or analytics. Ever, by default.**
+3. **Least filesystem access:** read/write only the per-user config directory. No directory scanning, no user-chosen paths in M1.
+4. **Untrusted input is validated at the boundary** (file load) and nowhere else is trusted blindly; the rest of the code works with already-valid types.
+5. **Fail safe:** corrupt or hostile config never prevents startup; it is quarantined and defaults are used.
+6. **Do not log personal data** beyond what is needed (paths are logged at `debug` only).
+7. **Dependencies are a liability:** each addition is justified in DEPENDENCIES.md; features are minimised (`default-features = false` where possible).
+
+## 3. Unsafe code policy
+
+`[workspace.lints.rust] unsafe_code = "forbid"` applies to every crate; **there is no unsafe code in the repository.**
+This is also why `bytemuck`'s derive macros are not used (they expand to `unsafe impl`). Exception process: only
+`focus-platform` may relax to `deny` when a Windows API call requires it; each block needs `// SAFETY:` explaining the
+invariants, an ADR, and a test or a safe wrapper boundary. Dependencies (wgpu, winit, …) contain unsafe code that we
+rely on; that is accepted risk mitigated by choosing widely used, audited crates and keeping them patched.
+
+## 4. Dependency security process
+
+* Before adding/updating a crate: check crates.io page, maintainers, recent releases, download counts, licence, transitive count (`cargo tree`).
+* After any change: `cargo audit` and `cargo deny check`; record notable advisories/ignores in this file with an expiry.
+* `deny.toml` allows only crates.io as a source, restricts licences to a permissive allow-list, and bans wildcard versions.
+* Update cadence: monthly `cargo update` review in a dedicated commit; GUI stack (egui/eframe/egui-wgpu/wgpu/winit) is upgraded together.
+
+## 5. Future plugin boundary (design constraint, nothing implemented)
+
+If plugins are ever added they must be **out-of-process or sandboxed (e.g. WASM with a capability list)**, declare
+permissions up front (no network/filesystem by default), use a versioned message API, and never share the egui context or wgpu
+device directly. A plugin system requires a dedicated threat-model update and ADR before any code is written.
+
+## 6. Security log (steps actually taken during bootstrap)
+
+| Step | Result |
+|---|---|
+| Verified all crates resolve from crates.io only (`deny.toml` `[sources]` enforces it); `Cargo.lock` is tracked, not gitignored | ✔ |
+| Checked egui-wgpu 0.38 dependency metadata → requires `wgpu ^30` (not latest 31); pinned compatible set | ✔ |
+| `unsafe_code = forbid` across workspace; no `unsafe` in repo | ✔ (compiler-enforced) |
+| Font obtained from upstream JetBrains Mono v2.304 release over HTTPS; licence copied; SHA-256 recorded | ✔ |
+| Config loader: size cap, validation, quarantine, atomic save, absolute-path check — unit/integration tested | ✔ |
+| No network crates added; `cargo tree` inspected for network-capable direct dependencies | ✔ (none direct; transitive wasm/web crates are target-gated and not compiled on Windows) |
+| `cargo audit` (2026-12-10, 354 packages) | 0 vulnerabilities; 2 informational *unmaintained* warnings (chrono RUSTSEC-2026-0543, chrono-tz RUSTSEC-2026-0555) → accepted & contained, ADR-0005 — **owner to confirm** |
+| `cargo deny check` (v0.22.3, 2026-12-10) | advisories ok, bans ok, licenses ok, sources ok. First run failed `bans` on path-only workspace deps (false positive); fixed with `allow-wildcard-paths = true`. Duplicate transitive versions are warnings only |
+| Runtime check | App ran under Xvfb with software Vulkan; no network sockets are opened by the code (no network crates). Not yet checked with a Windows firewall/Procmon |
+
+## 7. Reporting
+
+Private project: report issues directly to the maintainer. If published, add a `SECURITY` contact here.

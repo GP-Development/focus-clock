@@ -1,0 +1,23 @@
+# Build output
+/target/
+
+# Editor / OS noise
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local runtime state: never commit user config, logs, or captures
+config.toml.corrupt
+*.log
+/captures/
+
+# Secrets safety net (this project has none; keep it that way — see docs/SECURITY.md)
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+
+# NOTE: Cargo.lock IS committed (this is an application; reproducible builds).

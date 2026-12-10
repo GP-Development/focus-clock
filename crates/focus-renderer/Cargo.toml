@@ -1,0 +1,20 @@
+[package]
+name = "focus-renderer"
+description = "Focus Clock GPU rendering: WGSL shaders and egui-wgpu paint callbacks. Owns no application state."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+egui = { workspace = true }
+egui-wgpu = { workspace = true }
+wgpu = { workspace = true }
+tracing.workspace = true
+
+[dev-dependencies]
+naga.workspace = true
+
+[lints]
+workspace = true

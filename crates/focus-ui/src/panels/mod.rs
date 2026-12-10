@@ -1,0 +1,7 @@
+//! Dashboard panels. Each is a function that paints into a rectangle from read-only inputs.
+
+pub mod ascii;
+pub mod clock;
+pub mod settings;
+pub mod status;
+pub mod telemetry;
