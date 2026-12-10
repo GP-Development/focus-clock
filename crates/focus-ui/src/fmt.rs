@@ -9,6 +9,34 @@ pub fn hms(d: Duration) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
 }
 
+/// Countdown text: `MM:SS` below one hour, `H:MM:SS` from one hour. Rounds **up** to the next whole second, so a
+/// running timer shows `00:01` until it really reaches zero and never shows `00:00` while time is left.
+#[must_use]
+pub fn countdown(d: Duration) -> String {
+    let mut s = d.as_secs();
+    if d.subsec_nanos() > 0 {
+        s += 1;
+    }
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// Stopwatch text: `MM:SS.cc` below one hour, `H:MM:SS.cc` from one hour. Truncates to centiseconds (a stopwatch
+/// never shows time that has not elapsed yet).
+#[must_use]
+pub fn stopwatch(d: Duration) -> String {
+    let cs = d.as_millis() / 10;
+    let (s, cs) = (cs / 100, cs % 100);
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}.{cs:02}", s / 3600, (s % 3600) / 60, s % 60)
+    } else {
+        format!("{:02}:{:02}.{cs:02}", s / 60, s % 60)
+    }
+}
+
 /// `17d 09h` style for long spans.
 #[must_use]
 pub fn days_hours(d: Duration) -> String {
@@ -42,6 +70,35 @@ pub fn day_length(d: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn countdown_rounds_up_and_switches_to_hours() {
+        assert_eq!(countdown(Duration::ZERO), "00:00");
+        assert_eq!(countdown(Duration::from_millis(1)), "00:01");
+        assert_eq!(countdown(Duration::from_millis(59_001)), "01:00");
+        assert_eq!(countdown(Duration::from_secs(25 * 60)), "25:00");
+        assert_eq!(countdown(Duration::from_secs(3599)), "59:59");
+        assert_eq!(countdown(Duration::from_secs(3600)), "1:00:00");
+        assert_eq!(
+            countdown(Duration::from_secs(99 * 3600 + 59 * 60 + 59)),
+            "99:59:59"
+        );
+    }
+
+    #[test]
+    fn stopwatch_truncates_to_centiseconds() {
+        assert_eq!(stopwatch(Duration::ZERO), "00:00.00");
+        assert_eq!(stopwatch(Duration::from_millis(9)), "00:00.00");
+        assert_eq!(stopwatch(Duration::from_millis(1999)), "00:01.99");
+        assert_eq!(stopwatch(Duration::from_millis(61_230)), "01:01.23");
+        assert_eq!(stopwatch(Duration::from_millis(3_600_000)), "1:00:00.00");
+        assert_eq!(
+            stopwatch(Duration::from_millis(
+                (99 * 3600 + 59 * 60 + 59) * 1000 + 990
+            )),
+            "99:59:59.99"
+        );
+    }
 
     #[test]
     fn durations() {

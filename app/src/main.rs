@@ -11,9 +11,10 @@
 mod app;
 mod cli;
 mod icon;
+mod persist;
 mod repaint;
 
-use focus_config::{AppConfig, ConfigStore, LoadReport};
+use focus_config::{AppConfig, AppState, ConfigStore, LoadReport, TomlStore};
 
 use crate::app::{FocusClockApp, Startup};
 use crate::cli::Command;
@@ -44,10 +45,24 @@ fn load_startup(fullscreen_override: Option<bool>) -> Startup {
             .map_err(|e| tracing::warn!("config disabled: {e}"))
             .ok()
     });
+    // `state.toml` lives next to `config.toml` but is loaded (and, if corrupt, quarantined) independently, so
+    // damage to one never costs the user the other.
+    let state_store: Option<TomlStore<AppState>> = store
+        .as_ref()
+        .and_then(|s| TomlStore::new(s.dir().to_path_buf()).ok());
+    let (state, state_notice) = match &state_store {
+        Some(s) => {
+            let report = s.load();
+            tracing::info!(outcome = ?report.outcome, repaired = report.corrections.len(), "state loaded");
+            let notice = report.notice();
+            (report.value, notice)
+        }
+        None => (AppState::default(), None),
+    };
     let (mut config, notice) = match &store {
         Some(s) => {
             let LoadReport {
-                config,
+                value: config,
                 outcome,
                 corrections,
             } = s.load();
@@ -57,12 +72,12 @@ fn load_startup(fullscreen_override: Option<bool>) -> Startup {
                 "configuration loaded"
             );
             let report = LoadReport {
-                config,
+                value: config,
                 outcome,
                 corrections,
             };
             let notice = report.notice();
-            (report.config, notice)
+            (report.value, notice)
         }
         None => (
             AppConfig::default(),
@@ -74,10 +89,16 @@ fn load_startup(fullscreen_override: Option<bool>) -> Startup {
     if let Some(fs) = fullscreen_override {
         config.display.fullscreen = fs;
     }
+    let notice = match (notice, state_notice) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (a, b) => a.or(b),
+    };
     Startup {
         config,
         notice,
         store,
+        state,
+        state_store,
     }
 }
 

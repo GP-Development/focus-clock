@@ -38,3 +38,6 @@ Positive and negative results, follow-up work, what becomes harder.
 | [0003](0003-config-format-and-persistence.md) | TOML configuration with atomic writes and corruption recovery | Accepted |
 | [0004](0004-ascii-engine-as-separate-crate.md) | ASCII engine as a separate UI-free crate | Accepted |
 | [0005](0005-use-jiff-for-time-zones.md) | Use `jiff` (not chrono/chrono-tz) for time zones and calendar maths, contained in `focus-core` | Accepted (implemented) |
+| [0006](0006-timers-stopwatch-and-state-persistence.md) | Deadline-based timers, monotonic stopwatch, `state.toml` via generic `TomlStore` | Accepted (implemented) |
+| [0007](0007-clock-discontinuity-detection.md) | Portable wall-clock jump / resume detection; native power events deferred | Accepted (portable part implemented) |
+| [0008](0008-completion-notifications-and-native-power-events.md) | Timer-completion notifications (attention/sound/toast) and native power events | Accepted (not yet implemented) |

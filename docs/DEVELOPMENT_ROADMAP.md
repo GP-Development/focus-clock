@@ -1,7 +1,7 @@
 # Development Roadmap
 
 Legend: ✅ done & verified · 🟡 partly done / verification limited · ⬜ not started.
-Current milestone: **M1 Visual Foundation** (see §M1 for what is verified and what is not).
+Current milestone: **M2/M3 done on Linux** (🟡: Windows unverified; toast/audio and native power events deferred). Next: M4.
 
 ## M0 — Bootstrap ✅
 
@@ -26,18 +26,32 @@ Completion criteria: [PRODUCT_SPEC.md](PRODUCT_SPEC.md) §4.
 | Performance profiles + adaptive repaint | ✅ policy unit-tested | |
 | Diagnostics HUD (F3) | ✅ | |
 
-## M2 — Timers & Stopwatch ⬜
+## M2 — Timers & Stopwatch 🟡
 
-* `focus-core::{timer, stopwatch}` deadline/monotonic state machines + tests with `ManualTimeSource`.
-* `state.toml` store (generalise `ConfigStore` → `TomlStore<T>`), restart recovery, "missed" timers.
-* Panels + keyboard control; completion notification (visual first, then toast/audio via `focus-platform`).
-* Depends on: nothing new for logic; audio dependency decision (ADR).
+Decisions: [ADR-0006](decisions/0006-timers-stopwatch-and-state-persistence.md). Verified on Linux only (unit tests + a software-Vulkan run).
 
-## M3 — World clock & time robustness ⬜
+| Item | Status | Notes |
+|---|---|---|
+| `focus-core::timer` deadline state machine (many timers, pause/resume/reset, repeat, missed) | ✅ | tests with `ManualTimeSource` |
+| `focus-core::stopwatch` (monotonic, laps, best/worst, bounded history) | ✅ | |
+| `parse_duration` for typed durations | ✅ | hostile-input tests |
+| `TomlStore<D>` generalisation + `state.toml`, restart recovery, "missed" timers | ✅ | quarantine/size-cap/atomic-write tests; two validation layers |
+| Timers / Stopwatch pages, keyboard + mouse, presets (`[timers]` config), clock-page ticker | ✅ | ran under Xvfb/llvmpipe; no real GPU/Windows run |
+| Completion notification — visual (banner on every page, until dismissed) | ✅ | |
+| Completion notification — OS toast / audio | ⬜ deferred | needs a new dependency or `unsafe` FFI → own ADR + threat review |
 
-* World-clock panel (IANA list in config, offsets, day/night by local hour, delta from local).
-* Sleep/resume + wall-clock-jump detection (`focus-core`), Windows power/time-change events (`focus-platform`, first `windows` crate use).
-* Property tests around DST for all configured zones.
+## M3 — World clock & time robustness 🟡
+
+Decisions: [ADR-0007](decisions/0007-clock-discontinuity-detection.md).
+
+| Item | Status | Notes |
+|---|---|---|
+| `focus-core::world` + World page (offsets, difference from local, day shift, day/night strip, DST flag) | ✅ | |
+| `[world]` config list (≤ 12, validated; unknown zones reported) | ✅ | editing is by `config.toml` only — in-app editor ⬜ |
+| Portable sleep/resume and wall-clock-jump detection (`ClockWatch`) + timer policy | ✅ | |
+| DST property tests for every bundled zone | ✅ | `crates/focus-core/tests/dst_properties.rs`, deterministic, no new crate |
+| Windows power / time-change events (`focus-platform`, first `windows` crate use) | ⬜ deferred | unsafe FFI, untestable on the dev machine; see ADR-0007 |
+| Windows manual verification of sleep/resume and clock changes | ⬜ | checklist in TESTING.md §6 |
 
 ## M4 — Focus mode ⬜
 
@@ -69,5 +83,7 @@ never network/geolocation). Orbital scenes, day/night visualisation.
 
 ## Next recommended task
 
-Run the app on real Windows 11 hardware, tick the manual checklists in [TESTING.md](TESTING.md) §5–6, and record results
-in CLAUDE.md. Then begin **M2** with the `TimeSource`-driven `Timer` state machine (pure logic first, UI second).
+1. Run the app on real Windows 11 hardware, tick the manual checklists in [TESTING.md](TESTING.md) §5–6 (including the new
+   M2/M3 items: sleep/resume with a running timer, clock changes, restart recovery) and record results in CLAUDE.md.
+2. Decide on completion sound / toast (ADR + threat review) and on native Windows power events (ADR-0007).
+3. Then begin **M4** (Focus mode) with the pure `Idle → Focus → Break` state machine, reusing the timer/state infrastructure.

@@ -1,6 +1,6 @@
 # Data Model
 
-## 1. Implemented types (Milestone 1)
+## 1. Implemented types (Milestones 1–3)
 
 ### `focus-core`
 
@@ -36,39 +36,68 @@ local midnight inside a DST gap resolves to the first valid instant after the ga
 
 ### `focus-ui`
 
-`UiAction { ToggleFullscreen, SetFullscreen(bool), ConfigChanged, Quit }` — the only UI → shell channel.
+`UiAction { ToggleFullscreen, SetFullscreen(bool), ConfigChanged, Timer(TimerCommand), Stopwatch(StopwatchCommand), Quit }` — the only UI → shell channel (no longer `Copy`).
+`Page { Clock, Timers, Stopwatch, World }` — which page the centre area shows (UI-only state, not persisted).
 `RenderInfo { fps, frame_ms, target_fps, adapter, backend }` — shell → UI diagnostics (display only).
 
 ## 2. Event definitions
 
 | Event | Direction | Status |
 |---|---|---|
-| `UiAction::*` | UI → shell | [IMPL] |
-| `EngineEvent::TimerElapsed{id}` / `StopwatchLap{..}` / `FocusPhaseChanged{..}` | engines → shell/UI, drained once per frame | [PLAN] |
-| `SystemEvent::{Resumed, ClockChanged, DisplayChanged}` | platform → shell | [PLAN] (clock-jump detection portable in core) |
+| `UiAction::{ToggleFullscreen, SetFullscreen, ConfigChanged, Quit}` | UI → shell | [IMPL] |
+| `UiAction::Timer(TimerCommand)` / `UiAction::Stopwatch(StopwatchCommand)` | UI → shell → engines | [IMPL] M2 |
+| `TimerEvent { id, name, missed, restarted }` | `TimerSet::tick` / `restore` → shell (logged; the UI derives the alert from `TimerView.status`) | [IMPL] M2 |
+| `ClockJump { kind: Forward\|Backward, magnitude }` | `ClockWatch::observe` → shell → `TimerSet::on_clock_jump` + transient message | [IMPL] M3 |
+| `FocusPhaseChanged{..}` | engine → shell/UI | [PLAN] M4 |
+| `SystemEvent::{Resumed, ClockChanged, DisplayChanged}` | native platform → shell | [PLAN] (portable jump detection is [IMPL]; native events deferred, ADR-0007) |
 
-## 3. Timers **[PLAN — M2]**
+## 3. Timers **[IMPL — M2]** (ADR-0006)
 
 ```text
-TimerId(u64)
-Timer { id, name, duration: Duration, repeat: Repeat{None|Count(n)|Forever}, state: TimerState }
-enum TimerState {
+TimerId(u32)                                   unique per set, never reused within a session
+Repeat { Once | Times(n ≤ 99) | Forever }      Times(n) = n further automatic restarts
+TimerState {
   Idle,
-  Running { deadline_utc: DateTime<Utc>, anchor_mono: Duration },   // deadline-based; never decremented per frame
+  Running { deadline: Timestamp },             absolute UTC deadline; remaining = deadline - now, never decremented per frame
   Paused  { remaining: Duration },
-  Elapsed { at_utc: DateTime<Utc>, acknowledged: bool },
+  Elapsed { at: Timestamp, missed: bool },     awaiting acknowledgement; missed = noticed > 5 s late (asleep / closed)
 }
+Timer { id, name (≤ 32 chars, sanitised), duration (1 s ..= 99:59:59), repeat, repeats_done, state }
+TimerCommand { Add, AddAndStart, Start, Pause, Resume, Reset, Remove, Acknowledge, AcknowledgeAll }
+TimerSet { ≤ 16 timers }   apply(cmd, now) · tick(now) -> Vec<TimerEvent> · next_wakeup(now) · views(now)
+                           on_clock_jump(&ClockJump) · records() / restore(records, now)
 ```
-Remaining = `deadline_utc - now_utc` cross-checked against the monotonic anchor; if they disagree by > 2 s (clock
-changed / sleep) the monotonic value wins for *running intervals*, and the discrepancy is logged. Persistence stores
-`deadline_utc` so a restart recomputes remaining; timers that elapsed while the app was closed fire once, marked "missed".
-Presets: ordered list of `(name, duration)` in config.
 
-## 4. Stopwatch **[PLAN — M2]**
+* **Clock changes** (ADR-0007): a backward wall-clock jump shifts running deadlines later by the same amount
+  (remaining preserved); a forward jump leaves deadlines absolute, so overdue timers fire as *missed*.
+* **Restart:** persisted deadlines are recomputed against the new `now`. A timer that elapsed while the app was closed
+  fires **once** and is marked missed; a repeating timer skips the missed cycles and starts a fresh one.
+* **Presets** are `[[timers.presets]] { name, seconds }` in `config.toml` (≤ 12; number keys 1–9 start the first nine).
+* `parse_duration("25:00" | "1:30:00" | "90s" | "5m" | "1h30m" | "25")` is the only way typed text becomes a duration.
 
-`Stopwatch { state: Idle | Running{start_mono, accumulated} | Paused{accumulated}, laps: Vec<Lap{ index, split: Duration, total: Duration }> }`.
-Elapsed always = `accumulated + (monotonic_now - start_mono)`. Millisecond precision via `Duration`; display rounds,
-never truncates state. Session history persisted in `state.toml` (bounded ring, e.g. last 200 sessions).
+## 4. Stopwatch **[IMPL — M2]**
+
+```text
+StopwatchState { Idle | Running{ since: mono, accumulated } | Paused{ accumulated } }
+elapsed = accumulated + (mono_now - since), saturating at 99:59:59.99   // monotonic only: wall-clock changes never matter
+Lap { index, split, total }     ≤ 200 per run
+Session { ended_ms, total, laps }   history ring ≤ 50, appended on Reset when elapsed > 0
+StopwatchCommand { Toggle, Lap, Reset, ClearHistory }
+```
+Display truncates to centiseconds (never shows time that has not elapsed). The monotonic clock does not advance
+while the PC sleeps, so sleep time is not counted. A stopwatch that was running when the app closed continues,
+advanced by the wall-clock time away (clamped to 0..=99:59:59.99).
+
+## 4b. World clock **[IMPL — M3]**
+
+```text
+WorldSpec { label, zone }                  from [[world.zones]] (≤ 12; zone names shape-checked in config)
+WorldClock::new(&[WorldSpec]) -> (WorldClock, unknown_zone_names)     unknown names are skipped and reported
+WorldClock::rows(utc, home: &ClockZone, TimeFormat) -> Vec<WorldRow>
+WorldRow { label, zone_name, time, date, offset_label, offset_seconds, delta_seconds, delta_label ("+5H 30M"),
+           day_shift (-1 yesterday .. +n), is_day (06:00 ≤ local hour < 18:00), is_dst }
+```
+Day/night is derived from the zone's local hour until astronomy (M7) provides sun altitude.
 
 ## 5. Focus sessions **[PLAN — M4]**
 
@@ -86,8 +115,10 @@ is append-only and statistics (streaks, daily totals) are *derived*, never store
 |---|---|---|
 | `config.toml` | user preferences | [IMPL] |
 | `themes/*.toml` | user themes | [PLAN] |
-| `state.toml` | timers, stopwatch history, focus history, schema_version | [PLAN] |
+| `state.toml` | timers, stopwatch (+ laps, ≤ 50-entry session history), schema_version; focus history in M4 | [IMPL] M2 |
 | `layouts.toml` | saved layouts | [PLAN] |
 
-All use the atomic-write + corrupt-quarantine mechanism of `ConfigStore` (generalised to `TomlStore<T>` when the second
-file type arrives — do not copy-paste).
+All use the atomic-write + corrupt-quarantine mechanism of `TomlStore<D: Document>` (`ConfigStore` is the alias
+`TomlStore<AppConfig>`; `state.toml` is `TomlStore<AppState>`). Do not copy-paste it for a third file type — implement
+`Document` instead. `focus-config` stores plain primitives (milliseconds, strings); `app/src/persist.rs` maps them to the
+`focus-core` records, and both layers validate (ADR-0006).

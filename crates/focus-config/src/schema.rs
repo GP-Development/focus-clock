@@ -173,6 +173,90 @@ impl Default for PanelsConfig {
     }
 }
 
+/// Most world-clock entries kept.
+pub const MAX_WORLD_ZONES: usize = 12;
+/// Most timer presets kept.
+pub const MAX_PRESETS: usize = 12;
+/// Longest world-clock label, in characters.
+pub const MAX_LABEL_CHARS: usize = 24;
+/// Longest preset name, in characters.
+pub const MAX_PRESET_NAME_CHARS: usize = 32;
+/// Longest accepted IANA zone name, in bytes (the longest real one is 32).
+pub const MAX_ZONE_NAME_BYTES: usize = 64;
+/// Longest preset, in seconds (99 h 59 m 59 s, the display range).
+pub const MAX_PRESET_SECS: u64 = 99 * 3600 + 59 * 60 + 59;
+
+/// One world-clock entry: a display label and an IANA zone name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldZone {
+    /// Label shown in the UI (≤ 24 characters, no control characters).
+    pub label: String,
+    /// IANA zone name, e.g. `Asia/Tokyo`. Syntax is checked here; existence is checked by `focus-core` against the
+    /// bundled tz database (this crate has no date-time dependency).
+    pub zone: String,
+}
+
+/// World-clock settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorldConfig {
+    /// Ordered list of zones to display (≤ 12).
+    pub zones: Vec<WorldZone>,
+}
+
+impl Default for WorldConfig {
+    fn default() -> Self {
+        let z = |label: &str, zone: &str| WorldZone {
+            label: label.to_owned(),
+            zone: zone.to_owned(),
+        };
+        Self {
+            zones: vec![
+                z("UTC", "UTC"),
+                z("LONDON", "Europe/London"),
+                z("NEW YORK", "America/New_York"),
+                z("TOKYO", "Asia/Tokyo"),
+                z("SYDNEY", "Australia/Sydney"),
+            ],
+        }
+    }
+}
+
+/// A named timer length offered as a one-key shortcut.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimerPreset {
+    /// Name given to timers created from this preset (≤ 32 characters).
+    pub name: String,
+    /// Length in seconds, `1..=359999`.
+    pub seconds: u64,
+}
+
+/// Timer settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TimersConfig {
+    /// Ordered presets (≤ 12); the first nine get the number keys 1–9 on the timers page.
+    pub presets: Vec<TimerPreset>,
+}
+
+impl Default for TimersConfig {
+    fn default() -> Self {
+        let p = |name: &str, seconds| TimerPreset {
+            name: name.to_owned(),
+            seconds,
+        };
+        Self {
+            presets: vec![
+                p("FOCUS", 25 * 60),
+                p("SHORT BREAK", 5 * 60),
+                p("LONG BREAK", 15 * 60),
+                p("TEA", 3 * 60),
+                p("EGG", 10 * 60),
+            ],
+        }
+    }
+}
+
 /// The whole `config.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -191,6 +275,10 @@ pub struct AppConfig {
     pub effects: EffectsConfig,
     /// Panels section.
     pub panels: PanelsConfig,
+    /// World clock section.
+    pub world: WorldConfig,
+    /// Timers section.
+    pub timers: TimersConfig,
 }
 
 impl Default for AppConfig {
@@ -203,6 +291,8 @@ impl Default for AppConfig {
             performance: PerformanceConfig::default(),
             effects: EffectsConfig::default(),
             panels: PanelsConfig::default(),
+            world: WorldConfig::default(),
+            timers: TimersConfig::default(),
         }
     }
 }
@@ -217,7 +307,7 @@ pub struct Correction {
 }
 
 /// Top-level keys this build understands (others are ignored, for forward compatibility).
-const KNOWN_KEYS: [&str; 7] = [
+const KNOWN_KEYS: [&str; 9] = [
     "schema_version",
     "theme",
     "display",
@@ -225,6 +315,8 @@ const KNOWN_KEYS: [&str; 7] = [
     "performance",
     "effects",
     "panels",
+    "world",
+    "timers",
 ];
 
 /// Maximum accepted theme id length.
@@ -267,6 +359,8 @@ impl AppConfig {
         cfg.performance = section(&table, "performance", &mut corrections);
         cfg.effects = section(&table, "effects", &mut corrections);
         cfg.panels = section(&table, "panels", &mut corrections);
+        cfg.world = section(&table, "world", &mut corrections);
+        cfg.timers = section(&table, "timers", &mut corrections);
 
         corrections.extend(cfg.validate());
         Ok((cfg, corrections))
@@ -355,8 +449,107 @@ impl AppConfig {
             "effects.animation_speed",
             &mut out,
         );
+        validate_world(&mut self.world, &mut out);
+        validate_timers(&mut self.timers, &mut out);
         out
     }
+}
+
+/// Removes control characters, trims, and limits to `max_chars` characters. Used for every free-text field that
+/// ends up on screen. Returns `None` when nothing printable remains.
+#[must_use]
+pub fn clean_text(raw: &str, max_chars: usize) -> Option<String> {
+    let s: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max_chars.saturating_mul(4))
+        .collect();
+    let s: String = s.trim().chars().take(max_chars).collect();
+    let s = s.trim_end().to_owned();
+    (!s.is_empty()).then_some(s)
+}
+
+/// Whether `name` has the *shape* of an IANA zone name: ASCII letters, digits and `/ _ - +`, 1–64 bytes, no `..`
+/// path segments. (Whether the zone exists is decided by `focus-core`.)
+#[must_use]
+pub fn is_zone_name_shape(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_ZONE_NAME_BYTES
+        && !name
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+'))
+}
+
+fn validate_world(world: &mut WorldConfig, out: &mut Vec<Correction>) {
+    let before = world.zones.len();
+    let mut kept = Vec::with_capacity(world.zones.len().min(MAX_WORLD_ZONES));
+    for (i, z) in world.zones.iter().enumerate() {
+        if kept.len() >= MAX_WORLD_ZONES {
+            out.push(correction(
+                "world.zones",
+                &format!("more than {MAX_WORLD_ZONES} zones; extra entries dropped"),
+            ));
+            break;
+        }
+        let zone = z.zone.trim();
+        if !is_zone_name_shape(zone) {
+            out.push(correction(
+                &format!("world.zones[{i}]"),
+                "invalid zone name; entry dropped",
+            ));
+            continue;
+        }
+        let label = clean_text(&z.label, MAX_LABEL_CHARS).unwrap_or_else(|| {
+            zone.rsplit('/')
+                .next()
+                .unwrap_or(zone)
+                .replace('_', " ")
+                .to_uppercase()
+                .chars()
+                .take(MAX_LABEL_CHARS)
+                .collect()
+        });
+        kept.push(WorldZone {
+            label,
+            zone: zone.to_owned(),
+        });
+    }
+    debug_assert!(kept.len() <= before.max(MAX_WORLD_ZONES));
+    world.zones = kept;
+}
+
+fn validate_timers(timers: &mut TimersConfig, out: &mut Vec<Correction>) {
+    let mut kept = Vec::with_capacity(timers.presets.len().min(MAX_PRESETS));
+    for (i, p) in timers.presets.iter().enumerate() {
+        if kept.len() >= MAX_PRESETS {
+            out.push(correction(
+                "timers.presets",
+                &format!("more than {MAX_PRESETS} presets; extra entries dropped"),
+            ));
+            break;
+        }
+        if p.seconds == 0 {
+            out.push(correction(
+                &format!("timers.presets[{i}]"),
+                "zero-length preset dropped",
+            ));
+            continue;
+        }
+        if p.seconds > MAX_PRESET_SECS {
+            out.push(correction(
+                &format!("timers.presets[{i}].seconds"),
+                &format!("{} s too long; clamped to {MAX_PRESET_SECS}", p.seconds),
+            ));
+        }
+        kept.push(TimerPreset {
+            name: clean_text(&p.name, MAX_PRESET_NAME_CHARS).unwrap_or_else(|| "TIMER".to_owned()),
+            seconds: p.seconds.min(MAX_PRESET_SECS),
+        });
+    }
+    timers.presets = kept;
 }
 
 fn correction(field: &str, note: &str) -> Correction {
@@ -521,5 +714,116 @@ mod tests {
         let (cfg, _) =
             AppConfig::from_toml_str("[performance]\nprofile = \"high_refresh\"\n").unwrap();
         assert_eq!(cfg.performance.profile, PerformanceProfile::HighRefresh);
+    }
+
+    #[test]
+    fn world_and_timer_defaults_are_valid() {
+        let mut d = AppConfig::default();
+        assert!(d.validate().is_empty());
+        assert_eq!(d.world.zones.len(), 5);
+        assert!(d.timers.presets.iter().all(|p| p.seconds >= 1));
+    }
+
+    #[test]
+    fn world_and_timers_round_trip() {
+        let mut cfg = AppConfig::default();
+        cfg.world.zones = vec![WorldZone {
+            label: "PARIS".into(),
+            zone: "Europe/Paris".into(),
+        }];
+        cfg.timers.presets = vec![TimerPreset {
+            name: "NAP".into(),
+            seconds: 1200,
+        }];
+        let (back, corr) = AppConfig::from_toml_str(&cfg.to_toml_string().unwrap()).unwrap();
+        assert_eq!(back, cfg);
+        assert!(corr.is_empty(), "{corr:?}");
+    }
+
+    #[test]
+    fn hostile_world_zones_are_dropped_and_labels_cleaned() {
+        let doc = r#"
+[world]
+zones = [
+  { label = "ok", zone = "Europe/Paris" },
+  { label = "evil", zone = "../../etc/passwd" },
+  { label = "evil2", zone = "Europe/../Asia" },
+  { label = "slash", zone = "/Europe" },
+  { label = "ctrl", zone = "Europe/Paris\u0000" },
+  { label = "emoji", zone = "Europe/Pa\u00e9ris" },
+  { label = "", zone = "Asia/Ho_Chi_Minh" },
+  { label = "esc\u001b[31m\nred", zone = "UTC" },
+  { label = "empty", zone = "" },
+]
+"#;
+        let (cfg, corr) = AppConfig::from_toml_str(doc).unwrap();
+        let zones: Vec<_> = cfg.world.zones.iter().map(|z| z.zone.as_str()).collect();
+        assert_eq!(zones, ["Europe/Paris", "Asia/Ho_Chi_Minh", "UTC"]);
+        assert_eq!(cfg.world.zones[1].label, "HO CHI MINH");
+        assert_eq!(cfg.world.zones[2].label, "esc[31mred");
+        assert_eq!(corr.len(), 6, "{corr:?}");
+    }
+
+    #[test]
+    fn world_list_and_label_lengths_are_capped() {
+        let zones: String = (0..100)
+            .map(|i| {
+                format!(
+                    "{{ label = \"{}\", zone = \"UTC\" }},",
+                    "L".repeat(500) + &i.to_string()
+                )
+            })
+            .collect();
+        let (cfg, _) = AppConfig::from_toml_str(&format!("[world]\nzones = [{zones}]\n")).unwrap();
+        assert_eq!(cfg.world.zones.len(), MAX_WORLD_ZONES);
+        assert!(
+            cfg.world
+                .zones
+                .iter()
+                .all(|z| z.label.chars().count() <= MAX_LABEL_CHARS)
+        );
+    }
+
+    #[test]
+    fn presets_are_clamped_and_capped() {
+        let doc = "[timers]\npresets = [{ name = \"a\", seconds = 0 }, { name = \"b\", seconds = 99999999999 }, { name = \"\\u0007\", seconds = 60 }]\n";
+        let (cfg, corr) = AppConfig::from_toml_str(doc).unwrap();
+        assert_eq!(cfg.timers.presets.len(), 2);
+        assert_eq!(cfg.timers.presets[0].seconds, MAX_PRESET_SECS);
+        assert_eq!(cfg.timers.presets[1].name, "TIMER");
+        assert_eq!(corr.len(), 2, "{corr:?}");
+        // negative numbers are a type error for the whole section, which falls back to defaults
+        let (cfg, corr) =
+            AppConfig::from_toml_str("[timers]\npresets = [{ name = \"x\", seconds = -5 }]\n")
+                .unwrap();
+        assert_eq!(cfg.timers, TimersConfig::default());
+        assert_eq!(corr.len(), 1);
+    }
+
+    #[test]
+    fn zone_name_shape() {
+        for ok in [
+            "UTC",
+            "Europe/London",
+            "America/Argentina/Buenos_Aires",
+            "Etc/GMT+5",
+            "Asia/Ho_Chi_Minh",
+        ] {
+            assert!(is_zone_name_shape(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "..",
+            "a/../b",
+            "/a",
+            "a//b",
+            "a/",
+            "a b",
+            "a;b",
+            "é",
+            &"x".repeat(65),
+        ] {
+            assert!(!is_zone_name_shape(bad), "{bad:?}");
+        }
     }
 }

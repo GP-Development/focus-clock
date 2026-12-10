@@ -18,7 +18,7 @@ fallback, GL last). `focus-platform` is the only crate allowed to call OS APIs d
 
 | Area | Intended approach | Crate feature |
 |---|---|---|
-| Sleep/resume & clock change | `WM_POWERBROADCAST` (`PBT_APMRESUMEAUTOMATIC`) and `WM_TIMECHANGE` via winit raw hook, or `PowerRegisterSuspendResumeNotification`; plus portable detection of wall-vs-monotonic discontinuity in `focus-core` (works everywhere, authoritative) | `windows` crate in `focus-platform` |
+| Sleep/resume & clock change | `WM_POWERBROADCAST` (`PBT_APMRESUMEAUTOMATIC`) and `WM_TIMECHANGE` via winit raw hook, or `PowerRegisterSuspendResumeNotification`; plus portable detection of wall-vs-monotonic discontinuity in `focus-core` (**[IMPL]** M3, `ClockWatch`, ADR-0007 — works everywhere, authoritative). The native events themselves are **not implemented** (they need the `windows` crate and `unsafe` FFI; deferred, ADR-0007) | `windows` crate in `focus-platform` |
 | Keep display awake | `SetThreadExecutionState(ES_CONTINUOUS \| ES_DISPLAY_REQUIRED)` behind a setting, default **off** | `windows` |
 | Toast notifications | `Windows.UI.Notifications` via `windows` crate; must degrade silently if unavailable | `windows` |
 | Audio cues | Bundled WAV/OGG in `assets/audio/` via `rodio` (evaluate vs. `windows` WASAPI), played off the UI thread | new dep → ADR |

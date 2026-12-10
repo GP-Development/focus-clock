@@ -38,6 +38,11 @@ Versions below are the resolved versions in `Cargo.lock` (351 packages in total,
   (duplicate-version warnings are transitive and informational).
 - History: before the jiff switch there were 2 informational *unmaintained* warnings (chrono, chrono-tz); see ADR-0005.
 
+## Milestones 2–3: no dependency changes
+`Cargo.toml` and `Cargo.lock` are unchanged by M2/M3 (timers, stopwatch, world clock, `state.toml`, DST property tests).
+Property testing uses a fixed-seed generator in the test file instead of `proptest`/`quickcheck`; audio (`rodio`/`cpal`)
+and `windows` were considered and deferred (ADR-0006, ADR-0007).
+
 ## Tz-data freshness (new responsibility)
 The IANA database is embedded via `jiff-tzdb`, so rule changes arrive only through new `jiff-tzdb` releases.
 Before each release: `cargo update -p jiff-tzdb`, rebuild, run tests. `cargo audit` does not report stale tz data.

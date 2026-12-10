@@ -11,7 +11,8 @@ Rationale and failure behaviour: [ADR-0003](decisions/0003-config-format-and-per
 | macOS (dev only) | `~/Library/Application Support/FocusClock/config.toml` |
 | Override | `FOCUS_CLOCK_CONFIG_DIR=<absolute dir>` (relative paths are rejected) |
 
-Files next to it: `config.toml.tmp` (transient during a save), `config.toml.corrupt` (last unreadable config).
+Files next to it: `config.toml.tmp` (transient during a save), `config.toml.corrupt` (last unreadable config),
+and the runtime-state pair `state.toml` / `state.toml.tmp` / `state.toml.corrupt` (§7).
 
 ## 2. Schema v1 **[IMPL]**
 
@@ -45,12 +46,35 @@ animation_speed = 1.0             # 0.0..=4.0 (0 freezes all animation: shader, 
 ascii = true
 telemetry = true
 hints = true
+
+[world]                           # M3 — at most 12 entries; invalid ones are dropped with a notice
+zones = [
+  { label = "UTC",      zone = "UTC" },
+  { label = "LONDON",   zone = "Europe/London" },
+  { label = "NEW YORK", zone = "America/New_York" },
+  { label = "TOKYO",    zone = "Asia/Tokyo" },
+  { label = "SYDNEY",   zone = "Australia/Sydney" },
+]
+
+[timers]                          # M2 — at most 12 presets; the first nine get number keys on the Timers page
+presets = [
+  { name = "FOCUS",       seconds = 1500 },
+  { name = "SHORT BREAK", seconds = 300 },
+  { name = "LONG BREAK",  seconds = 900 },
+  { name = "TEA",         seconds = 180 },
+  { name = "EGG",         seconds = 600 },
+]
 ```
 
 ### Validation rules (`AppConfig::validate`)
 
 * Floats: NaN/∞ → default; otherwise clamped to the documented range.
 * `schema_version` newer than supported → loaded best-effort, warning logged, file is **not** rewritten until the user changes a setting.
+* `world.zones[].zone`: 1–64 bytes of `A-Z a-z 0-9 / _ + -`, no empty/`.`/`..` path segment; otherwise the entry is dropped.
+  A well-formed name that is not in the bundled tz database is skipped at start-up and listed in the settings notice.
+* `world.zones[].label`, `timers.presets[].name`: control characters removed, trimmed, ≤ 24 / 32 characters (empty → derived
+  from the zone / `TIMER`). Lists longer than 12 are truncated. `timers.presets[].seconds`: `0` drops the entry, values above
+  359 999 (99:59:59) are clamped; a negative number is a type error that resets the whole `[timers]` section.
 * Every correction is returned as a `Correction { field, was, now }` list for logging/UI; the app never operates on invalid values.
 
 ## 3. Theme schema v1 **[IMPL: palette]**
@@ -102,3 +126,37 @@ fixture of the old file in `crates/focus-config/tests/fixtures/`. Never rewrite 
 | Out-of-range values | Clamped; `Correction`s logged |
 | Crash mid-write | Old `config.toml` intact (atomic rename); stale `.tmp` is overwritten next save |
 | Read-only directory | App runs with in-memory settings; save errors logged once per change burst |
+
+## 7. `state.toml` (runtime state) **[IMPL — M2]**
+
+Written automatically (debounced ≥ 500 ms after a change, and on exit); safe to delete (timers and stopwatch reset).
+Same location, size cap (256 KiB), quarantine (`state.toml.corrupt`) and atomic-write rules as `config.toml`, handled by
+the same `TomlStore`. Corruption of one file never affects the other. Schema (ADR-0006, DATA_MODEL.md §3–4):
+
+```toml
+schema_version = 1
+
+[[timers]]
+id = 0
+name = "TEA"
+duration_ms = 180000
+repeat = "once"              # "once" | "times" | "forever"
+repeat_count = 0             # for "times": 0..=99
+repeats_done = 0
+state = "running"            # "idle" | "running" | "paused" | "elapsed"
+deadline_ms = 1796878301419  # Unix ms; running
+# remaining_ms = 90000       # paused
+# at_ms = ...                # elapsed
+missed = false
+
+[stopwatch]
+running = false
+elapsed_ms = 0
+saved_ms = 1796878070275     # Unix ms when written (to account for time away while running)
+laps = [{ split_ms = 1000, total_ms = 1000 }]
+history = [{ ended_ms = 1796878000000, total_ms = 65000, laps = 3 }]
+```
+
+Limits (enforced on load): ≤ 16 timers (unique ids), duration 1 s..=99:59:59, names ≤ 32 chars without control characters,
+≤ 200 laps, ≤ 50 history entries; each timer/lap/session entry is parsed on its own, so one bad entry is dropped and the rest kept.
+Integers must fit a signed 64-bit TOML integer (larger values are a syntax error → the file is quarantined).
