@@ -47,6 +47,9 @@ Windows type-check from Linux (catches `cfg(windows)` mistakes; does not link or
 | Wall-clock jump / sleep detection | `focus-core::watch` | [IMPL] M3 |
 | World clock (offsets, DST gaps between zones, day shift, day/night, hostile names) | `focus-core::world` | [IMPL] M3 |
 | **DST / time-zone properties over every bundled zone** (progress identities, day length 22–26 h, offset range, 1 s steps, world-row consistency; fixed-seed generator, no proptest crate) | `focus-core/tests/dst_properties.rs` | [IMPL] M3 |
+| Focus engine (transitions, pause/resume, cycle/long break, auto-advance without drift, skip/stop/missed outcomes, clock-jump policy, restore of future/past/hostile records, history cap + ordering, DST-aware day buckets, streak, week chart, clamped settings, extreme instants) | `focus-core::focus` unit tests with `ManualTimeSource` | [IMPL] M4 |
+| Focus config + state schema (clamps, wrong types, per-entry leniency, newest-kept cap, worst-case file size under the read cap) | `focus-config` unit tests | [IMPL] M4 |
+| Focus UI text/logic (headline, sub-line, cycle dots, goal text, button labels, page cycling) | `focus-ui` unit tests | [IMPL] M4 |
 | `state.toml` schema, per-entry leniency, clamping, caps | `focus-config::state` unit tests | [IMPL] M2 |
 | Generic store for `state.toml` (round trip, quarantine isolation from config, size cap) | `focus-config/tests/store.rs` (`state_store`) | [IMPL] M2 |
 | Core ⇄ disk mapping, restart recovery through real TOML text | `app/src/persist.rs` tests | [IMPL] M2 |
@@ -54,6 +57,16 @@ Windows type-check from Linux (catches `cfg(windows)` mistakes; does not link or
 | Focus state machine | — | [PLAN] M4 |
 | Rendering initialisation (real device) | manual §5; automated headless GPU test **[PLAN]** (needs lavapipe/WARP in CI) | [MANUAL] |
 | Window lifecycle, display changes, sleep/resume | manual §6 | [MANUAL] |
+
+### Linux visual run for M4 (what was actually exercised)
+
+Same setup, with a `config.toml` of 1-minute phases. Run 1: Tab to the Focus page, Space (running), `Z` (zen) and back,
+a real 1-minute phase completing → "FOCUS COMPLETE" state, `Enter` starting the break, quit while the break ran,
+`state.toml` inspected (running break + history entry). Run 2: a hand-seeded `state.toml` (waiting phase, four days of
+history incl. a missed and a skipped entry and one corrupt entry): banner + ticker on the clock page, statistics/streak/
+chart values checked against the seed by hand, corrupt entry dropped with a logged warning. That run exposed the
+unordered-history bug (fixed, tested). Screenshots reviewed by eye. Not exercised: mouse clicks on the new buttons,
+`--fullscreen`, paused-state restore in a real restart (unit-tested only), long-break path in a real run (unit-tested only).
 
 ### Linux visual run for M2/M3 (what was actually exercised)
 
@@ -90,6 +103,10 @@ AWAY" banner; `state.toml` inspected. Screenshots were reviewed by eye; there is
 - [ ] **(M2/M3)** Start a 2-minute timer, sleep the PC for 3 minutes, resume: a pulsing "ELAPSED" banner appears and the timer is marked *missed*; the clock-jump message appears; the stopwatch did **not** count the sleep.
 - [ ] **(M2)** Start a timer, set the system clock back 1 hour: the timer's remaining time is unchanged (±1 s). Set it forward past the deadline: the timer fires as *missed*.
 - [ ] **(M2)** Close the app with a running timer and a running stopwatch, reopen after the deadline: one "ELAPSED WHILE AWAY" alert, stopwatch advanced by the time away.
+- [ ] **(M4)** Start a short focus phase (e.g. `focus_minutes = 2` in `config.toml`), sleep the PC for 3 minutes, resume: the phase is recorded as *missed* (shown in RECENT, not counted toward sessions/streak) and the flash message appears.
+- [ ] **(M4)** Close the app during a running break and reopen before its deadline: the countdown continues; reopen after it: *missed*, back to idle.
+- [ ] **(M4)** Sessions completed just before and after local midnight land on the right days (today / −1 in the chart); near a DST change the streak is unbroken.
+- [ ] **(M4)** `Z` zen view on a high-DPI and a secondary monitor: only the countdown shows; `Esc` leaves it before it leaves fullscreen.
 - [ ] **(M3)** World page: offsets and day shift match a trusted reference for at least London, New York, Kolkata (+05:30) and Sydney on a date near a DST change.
 - [ ] **(M2)** `%APPDATA%\FocusClock\state.toml` is written and replaced atomically (no stray `.tmp` after exit); a hand-corrupted file is moved to `state.toml.corrupt` and the app still starts.
 - [ ] GPU backends: `WGPU_BACKEND=dx12` and `=vulkan` both render; remote-desktop (RDP) session starts (falls back to WARP/GL).

@@ -6,9 +6,12 @@
 use std::time::Duration;
 
 use focus_config::{
-    AppState, LapRec, RepeatKind, SessionRec, StopwatchRec, TimerRec, TimerStateKind,
+    AppState, FocusConfig, FocusOutcomeKind, FocusPhaseKind, FocusRec, FocusSessionRec,
+    FocusStateKind, LapRec, RepeatKind, SessionRec, StopwatchRec, TimerRec, TimerStateKind,
 };
+use focus_core::focus::RecordState as FocusRecordState;
 use focus_core::{
+    FocusEngine, FocusEvent, FocusPhase, FocusRecord, FocusSession, FocusSettings, Outcome,
     RecordState, Repeat, Stopwatch, StopwatchRecord, TimerEvent, TimerRecord, TimerSet, Timestamp,
 };
 
@@ -83,11 +86,177 @@ fn timer_from_disk(r: &TimerRec) -> TimerRecord {
     }
 }
 
+/// Maps the validated `[focus]` config section to the engine's settings (the engine clamps again on use).
+#[must_use]
+pub fn focus_settings(c: &FocusConfig) -> FocusSettings {
+    let minutes = |m: u32| Duration::from_secs(u64::from(m) * 60);
+    FocusSettings {
+        focus: minutes(c.focus_minutes),
+        short_break: minutes(c.short_break_minutes),
+        long_break: minutes(c.long_break_minutes),
+        cycles_before_long: c.cycles_before_long,
+        daily_goal: c.daily_goal,
+        auto_advance: c.auto_advance,
+    }
+}
+
+fn phase_to_disk(p: FocusPhase) -> FocusPhaseKind {
+    match p {
+        FocusPhase::Focus => FocusPhaseKind::Focus,
+        FocusPhase::ShortBreak => FocusPhaseKind::ShortBreak,
+        FocusPhase::LongBreak => FocusPhaseKind::LongBreak,
+    }
+}
+
+fn phase_from_disk(p: FocusPhaseKind) -> FocusPhase {
+    match p {
+        FocusPhaseKind::Focus => FocusPhase::Focus,
+        FocusPhaseKind::ShortBreak => FocusPhase::ShortBreak,
+        FocusPhaseKind::LongBreak => FocusPhase::LongBreak,
+    }
+}
+
+fn outcome_to_disk(o: Outcome) -> FocusOutcomeKind {
+    match o {
+        Outcome::Completed => FocusOutcomeKind::Completed,
+        Outcome::Skipped => FocusOutcomeKind::Skipped,
+        Outcome::Stopped => FocusOutcomeKind::Stopped,
+        Outcome::Missed => FocusOutcomeKind::Missed,
+    }
+}
+
+fn outcome_from_disk(o: FocusOutcomeKind) -> Outcome {
+    match o {
+        FocusOutcomeKind::Completed => Outcome::Completed,
+        FocusOutcomeKind::Skipped => Outcome::Skipped,
+        FocusOutcomeKind::Stopped => Outcome::Stopped,
+        FocusOutcomeKind::Missed => Outcome::Missed,
+    }
+}
+
+fn focus_to_disk(r: FocusRecord) -> FocusRec {
+    let mut rec = FocusRec {
+        cycle_done: r.cycle_done,
+        history: r
+            .history
+            .into_iter()
+            .map(|s| FocusSessionRec {
+                phase: phase_to_disk(s.phase),
+                outcome: outcome_to_disk(s.outcome),
+                started_ms: s.started_ms,
+                ended_ms: s.ended_ms,
+                planned_ms: s.planned_ms,
+                actual_ms: s.actual_ms,
+            })
+            .collect(),
+        ..FocusRec::default()
+    };
+    match r.state {
+        FocusRecordState::Idle => {}
+        FocusRecordState::Running {
+            phase,
+            planned_ms,
+            started_ms,
+            deadline_ms,
+        } => {
+            rec.state = FocusStateKind::Running;
+            rec.phase = phase_to_disk(phase);
+            rec.planned_ms = planned_ms;
+            rec.started_ms = Some(started_ms);
+            rec.deadline_ms = Some(deadline_ms);
+        }
+        FocusRecordState::Paused {
+            phase,
+            planned_ms,
+            started_ms,
+            remaining_ms,
+        } => {
+            rec.state = FocusStateKind::Paused;
+            rec.phase = phase_to_disk(phase);
+            rec.planned_ms = planned_ms;
+            rec.started_ms = Some(started_ms);
+            rec.remaining_ms = Some(remaining_ms);
+        }
+        FocusRecordState::Waiting { next, since_ms } => {
+            rec.state = FocusStateKind::Waiting;
+            rec.phase = phase_to_disk(next);
+            rec.since_ms = Some(since_ms);
+        }
+    }
+    rec
+}
+
+fn focus_from_disk(r: &FocusRec) -> FocusRecord {
+    let phase = phase_from_disk(r.phase);
+    // A state tag without its payload (hand-edited file) degrades to Idle rather than guessing a time.
+    let state = match (
+        r.state,
+        r.started_ms,
+        r.deadline_ms,
+        r.remaining_ms,
+        r.since_ms,
+    ) {
+        (FocusStateKind::Running, Some(started_ms), Some(deadline_ms), _, _) => {
+            FocusRecordState::Running {
+                phase,
+                planned_ms: r.planned_ms,
+                started_ms,
+                deadline_ms,
+            }
+        }
+        (FocusStateKind::Paused, Some(started_ms), _, Some(remaining_ms), _) => {
+            FocusRecordState::Paused {
+                phase,
+                planned_ms: r.planned_ms,
+                started_ms,
+                remaining_ms,
+            }
+        }
+        (FocusStateKind::Waiting, _, _, _, Some(since_ms)) => FocusRecordState::Waiting {
+            next: phase,
+            since_ms,
+        },
+        _ => FocusRecordState::Idle,
+    };
+    FocusRecord {
+        state,
+        cycle_done: r.cycle_done,
+        history: r
+            .history
+            .iter()
+            .map(|h| FocusSession {
+                phase: phase_from_disk(h.phase),
+                outcome: outcome_from_disk(h.outcome),
+                started_ms: h.started_ms,
+                ended_ms: h.ended_ms,
+                planned_ms: h.planned_ms,
+                actual_ms: h.actual_ms,
+            })
+            .collect(),
+    }
+}
+
+/// Everything rebuilt from `state.toml`.
+#[derive(Debug)]
+pub struct Restored {
+    /// Timers.
+    pub timers: TimerSet,
+    /// Stopwatch.
+    pub stopwatch: Stopwatch,
+    /// Focus-mode engine.
+    pub focus: FocusEngine,
+    /// Timers that elapsed while the app was closed.
+    pub timer_events: Vec<TimerEvent>,
+    /// Focus phases that ended while the app was closed.
+    pub focus_events: Vec<FocusEvent>,
+}
+
 /// Snapshot of all persistent runtime state.
 #[must_use]
 pub fn to_state(
     timers: &TimerSet,
     stopwatch: &Stopwatch,
+    focus: &FocusEngine,
     mono: Duration,
     now: Timestamp,
 ) -> AppState {
@@ -113,6 +282,7 @@ pub fn to_state(
                 })
                 .collect(),
         },
+        focus: focus_to_disk(focus.record_state()),
         ..AppState::default()
     }
 }
@@ -123,7 +293,8 @@ pub fn restore(
     state: &AppState,
     mono: Duration,
     now: Timestamp,
-) -> (TimerSet, Stopwatch, Vec<TimerEvent>) {
+    focus_cfg: &FocusSettings,
+) -> Restored {
     let records = state.timers.iter().map(timer_from_disk).collect();
     let (timers, events) = TimerSet::restore(records, now);
     let sw = &state.stopwatch;
@@ -142,13 +313,21 @@ pub fn restore(
         mono,
         now,
     );
-    (timers, stopwatch, events)
+    let (focus, focus_events) =
+        FocusEngine::restore(&focus_from_disk(&state.focus), now, focus_cfg);
+    Restored {
+        timers,
+        stopwatch,
+        focus,
+        timer_events: events,
+        focus_events,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use focus_core::{ManualTimeSource, TimeSource, TimerCommand};
+    use focus_core::{FocusCommand, ManualTimeSource, TimeSource, TimerCommand};
 
     fn clock() -> ManualTimeSource {
         ManualTimeSource::new("2026-03-01T12:00:00Z".parse().unwrap())
@@ -177,6 +356,7 @@ mod tests {
     fn full_round_trip_through_toml_text() {
         let c = clock();
         let (mut timers, mut sw) = (TimerSet::new(), Stopwatch::new());
+        let focus = FocusEngine::new();
         let a = add(&mut timers, c.now_utc(), "RUN", 600, Repeat::Times(2));
         let b = add(&mut timers, c.now_utc(), "PAUSED", 300, Repeat::Forever);
         let _idle = add(&mut timers, c.now_utc(), "IDLE", 60, Repeat::Once);
@@ -192,16 +372,22 @@ mod tests {
         sw.start(c.monotonic());
         c.advance(Duration::from_secs(2));
 
-        let state = to_state(&timers, &sw, c.monotonic(), c.now_utc());
+        let state = to_state(&timers, &sw, &focus, c.monotonic(), c.now_utc());
         let text = state.to_toml_string().unwrap();
         let (parsed, corrections) = AppState::from_toml_str(&text).unwrap();
         assert!(corrections.is_empty(), "{corrections:?}");
         assert_eq!(parsed, state);
 
-        let (timers2, sw2, events) = restore(&parsed, c.monotonic(), c.now_utc());
-        assert!(events.is_empty());
-        assert_eq!(timers2, timers);
-        assert_eq!(sw2.view(c.monotonic()), sw.view(c.monotonic()));
+        let r = restore(
+            &parsed,
+            c.monotonic(),
+            c.now_utc(),
+            &FocusSettings::default(),
+        );
+        assert!(r.timer_events.is_empty() && r.focus_events.is_empty());
+        assert_eq!(r.timers, timers);
+        assert_eq!(r.stopwatch.view(c.monotonic()), sw.view(c.monotonic()));
+        assert_eq!(r.focus, focus);
     }
 
     #[test]
@@ -211,15 +397,29 @@ mod tests {
         let id = add(&mut timers, c.now_utc(), "TEA", 180, Repeat::Once);
         timers.apply(TimerCommand::Start(id), c.now_utc()).unwrap();
         sw.start(c.monotonic());
-        let saved = to_state(&timers, &sw, c.monotonic(), c.now_utc());
+        let saved = to_state(
+            &timers,
+            &sw,
+            &FocusEngine::new(),
+            c.monotonic(),
+            c.now_utc(),
+        );
 
         c.advance(Duration::from_secs(3600));
-        let (timers2, sw2, events) = restore(&saved, c.monotonic(), c.now_utc());
-        assert_eq!(events.len(), 1);
-        assert!(events[0].missed);
-        assert!(timers2.any_elapsed());
-        assert!(sw2.is_running());
-        assert_eq!(sw2.elapsed(c.monotonic()), Duration::from_secs(3600));
+        let r = restore(
+            &saved,
+            c.monotonic(),
+            c.now_utc(),
+            &FocusSettings::default(),
+        );
+        assert_eq!(r.timer_events.len(), 1);
+        assert!(r.timer_events[0].missed);
+        assert!(r.timers.any_elapsed());
+        assert!(r.stopwatch.is_running());
+        assert_eq!(
+            r.stopwatch.elapsed(c.monotonic()),
+            Duration::from_secs(3600)
+        );
     }
 
     #[test]
@@ -238,5 +438,91 @@ mod tests {
             missed: false,
         };
         assert_eq!(timer_from_disk(&rec).state, RecordState::Idle);
+    }
+
+    fn focus_after_one_session(c: &ManualTimeSource, cfg: &FocusSettings) -> FocusEngine {
+        let mut f = FocusEngine::new();
+        f.apply(FocusCommand::Toggle, c.now_utc(), cfg);
+        c.advance(Duration::from_secs(25 * 60));
+        f.tick(c.now_utc(), cfg);
+        f.apply(FocusCommand::Toggle, c.now_utc(), cfg); // start the short break
+        c.advance(Duration::from_secs(60));
+        f
+    }
+
+    #[test]
+    fn focus_state_round_trips_through_toml_text() {
+        let c = clock();
+        let cfg = FocusSettings::default();
+        let focus = focus_after_one_session(&c, &cfg);
+        let state = to_state(
+            &TimerSet::new(),
+            &Stopwatch::new(),
+            &focus,
+            c.monotonic(),
+            c.now_utc(),
+        );
+        let (parsed, corrections) =
+            AppState::from_toml_str(&state.to_toml_string().unwrap()).unwrap();
+        assert!(corrections.is_empty(), "{corrections:?}");
+        assert_eq!(parsed, state);
+        let r = restore(&parsed, c.monotonic(), c.now_utc(), &cfg);
+        assert!(r.focus_events.is_empty());
+        assert_eq!(
+            r.focus, focus,
+            "a running break and its history survive a restart"
+        );
+    }
+
+    #[test]
+    fn focus_phase_that_ended_while_closed_is_missed_and_not_counted() {
+        let c = clock();
+        let cfg = FocusSettings::default();
+        let mut focus = FocusEngine::new();
+        focus.apply(FocusCommand::Toggle, c.now_utc(), &cfg);
+        let saved = to_state(
+            &TimerSet::new(),
+            &Stopwatch::new(),
+            &focus,
+            c.monotonic(),
+            c.now_utc(),
+        );
+        c.advance(Duration::from_secs(2 * 3600));
+        let r = restore(&saved, c.monotonic(), c.now_utc(), &cfg);
+        assert_eq!(r.focus_events.len(), 1);
+        assert_eq!(r.focus_events[0].outcome, Outcome::Missed);
+        let zone = focus_core::ClockZone::iana("UTC").unwrap();
+        assert_eq!(r.focus.stats(c.now_utc(), &zone, &cfg).total_sessions, 0);
+    }
+
+    #[test]
+    fn focus_state_tag_without_payload_degrades_to_idle() {
+        let rec = FocusRec {
+            state: FocusStateKind::Running,
+            ..FocusRec::default()
+        };
+        assert_eq!(focus_from_disk(&rec).state, FocusRecordState::Idle);
+        let rec = FocusRec {
+            state: FocusStateKind::Waiting,
+            ..FocusRec::default()
+        };
+        assert_eq!(focus_from_disk(&rec).state, FocusRecordState::Idle);
+    }
+
+    #[test]
+    fn config_maps_to_engine_settings() {
+        let s = focus_settings(&FocusConfig {
+            focus_minutes: 50,
+            short_break_minutes: 10,
+            long_break_minutes: 30,
+            cycles_before_long: 3,
+            daily_goal: 6,
+            auto_advance: true,
+        });
+        assert_eq!(s.focus, Duration::from_secs(3000));
+        assert_eq!(
+            (s.cycles_before_long, s.daily_goal, s.auto_advance),
+            (3, 6, true)
+        );
     }
 }

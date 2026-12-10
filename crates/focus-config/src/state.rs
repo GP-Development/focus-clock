@@ -1,5 +1,5 @@
 //! `state.toml`: runtime state that must survive a restart — timers, the stopwatch and its session history
-//! (ADR-0006).
+//! (ADR-0006), and the focus-mode engine state plus its session history (ADR-0009).
 //!
 //! Kept separate from `config.toml` so a corrupt state file can never cost the user their preferences (and vice
 //! versa). This crate stores **plain primitives** (milliseconds, strings); `focus-core` turns them into real
@@ -29,6 +29,12 @@ pub const MAX_TIMER_NAME_CHARS: usize = 32;
 pub const MAX_MS: u64 = (99 * 3600 + 59 * 60 + 59) * 1000 + 990;
 /// Most automatic restarts a repeating timer may have.
 pub const MAX_REPEAT_COUNT: u32 = 99;
+/// Most focus-history entries kept (matches `focus_core::focus::MAX_HISTORY`).
+pub const MAX_FOCUS_HISTORY: usize = 1000;
+/// Longest planned/actual focus phase: 180 minutes, in milliseconds.
+pub const MAX_FOCUS_PHASE_MS: u64 = 180 * 60 * 1000;
+/// Largest stored cycle counter.
+pub const MAX_FOCUS_CYCLE: u32 = 12;
 /// Entries examined in an array before giving up on it (bounds work on hostile input).
 const MAX_SCAN: usize = 1000;
 
@@ -131,6 +137,90 @@ pub struct StopwatchRec {
     pub history: Vec<SessionRec>,
 }
 
+/// Focus phase tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusPhaseKind {
+    /// Work.
+    #[default]
+    Focus,
+    /// Short break.
+    ShortBreak,
+    /// Long break.
+    LongBreak,
+}
+
+/// How a focus phase ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusOutcomeKind {
+    /// Ran to its end while watched.
+    #[default]
+    Completed,
+    /// Ended early, moving on.
+    Skipped,
+    /// Abandoned.
+    Stopped,
+    /// Ended while the app was closed / asleep.
+    Missed,
+}
+
+/// Focus engine state tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusStateKind {
+    /// Nothing running.
+    #[default]
+    Idle,
+    /// Counting down to `deadline_ms`.
+    Running,
+    /// Paused with `remaining_ms` left.
+    Paused,
+    /// A phase ended; `phase` is the one awaiting a start.
+    Waiting,
+}
+
+/// One finished focus phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FocusSessionRec {
+    /// Which phase.
+    pub phase: FocusPhaseKind,
+    /// How it ended.
+    pub outcome: FocusOutcomeKind,
+    /// Start, Unix ms.
+    pub started_ms: i64,
+    /// End, Unix ms.
+    pub ended_ms: i64,
+    /// Planned length, ms.
+    pub planned_ms: u64,
+    /// Time that actually ran, ms.
+    pub actual_ms: u64,
+}
+
+/// Stored focus-mode engine.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FocusRec {
+    /// State tag.
+    pub state: FocusStateKind,
+    /// Active phase (running/paused) or the phase awaiting a start (waiting).
+    pub phase: FocusPhaseKind,
+    /// Planned length of the active phase, ms.
+    pub planned_ms: u64,
+    /// Start of the active phase, Unix ms.
+    pub started_ms: Option<i64>,
+    /// Deadline (Unix ms) when running.
+    pub deadline_ms: Option<i64>,
+    /// Time left (ms) when paused.
+    pub remaining_ms: Option<u64>,
+    /// When the engine began waiting, Unix ms.
+    pub since_ms: Option<i64>,
+    /// Focus sessions completed in the current cycle.
+    pub cycle_done: u32,
+    /// Finished phases, oldest first.
+    pub history: Vec<FocusSessionRec>,
+}
+
 /// The whole `state.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -141,6 +231,8 @@ pub struct AppState {
     pub timers: Vec<TimerRec>,
     /// Stopwatch.
     pub stopwatch: StopwatchRec,
+    /// Focus mode.
+    pub focus: FocusRec,
 }
 
 impl Default for AppState {
@@ -149,6 +241,7 @@ impl Default for AppState {
             schema_version: STATE_SCHEMA_VERSION,
             timers: Vec::new(),
             stopwatch: StopwatchRec::default(),
+            focus: FocusRec::default(),
         }
     }
 }
@@ -166,6 +259,25 @@ fn lenient_list<T: for<'de> Deserialize<'de>>(
     key: &str,
     out: &mut Vec<Correction>,
 ) -> Vec<T> {
+    lenient_list_inner(table, key, out, false)
+}
+
+/// Like [`lenient_list`] for lists stored oldest-first (histories): when the list is longer than the scan
+/// bound, the **newest** entries are examined, not the oldest.
+fn lenient_list_newest<T: for<'de> Deserialize<'de>>(
+    table: &toml::Table,
+    key: &str,
+    out: &mut Vec<Correction>,
+) -> Vec<T> {
+    lenient_list_inner(table, key, out, true)
+}
+
+fn lenient_list_inner<T: for<'de> Deserialize<'de>>(
+    table: &toml::Table,
+    key: &str,
+    out: &mut Vec<Correction>,
+    newest: bool,
+) -> Vec<T> {
     let Some(value) = table.get(key) else {
         return Vec::new();
     };
@@ -173,8 +285,13 @@ fn lenient_list<T: for<'de> Deserialize<'de>>(
         out.push(note(key, "not a list; ignored"));
         return Vec::new();
     };
+    let skip = if newest {
+        items.len().saturating_sub(MAX_SCAN)
+    } else {
+        0
+    };
     let mut list = Vec::new();
-    for (i, item) in items.iter().take(MAX_SCAN).enumerate() {
+    for (i, item) in items.iter().enumerate().skip(skip).take(MAX_SCAN) {
         match item.clone().try_into::<T>() {
             Ok(v) => list.push(v),
             Err(_) => out.push(note(&format!("{key}[{i}]"), "invalid entry dropped")),
@@ -220,11 +337,28 @@ impl AppState {
                         .and_then(toml::Value::as_integer)
                         .unwrap_or(0),
                     laps: lenient_list(t, "laps", &mut out),
-                    history: lenient_list(t, "history", &mut out),
+                    history: lenient_list_newest(t, "history", &mut out),
                 };
                 state.stopwatch = sw;
             } else {
                 out.push(note("stopwatch", "not a table; ignored"));
+            }
+        }
+        if let Some(v) = table.get("focus") {
+            match v.as_table() {
+                Some(t) => {
+                    // Scalars first (one bad value resets only the engine state), then the history leniently.
+                    let mut head = t.clone();
+                    head.remove("history");
+                    let mut rec: FocusRec =
+                        toml::Value::Table(head).try_into().unwrap_or_else(|_| {
+                            out.push(note("focus", "invalid engine state; reset to idle"));
+                            FocusRec::default()
+                        });
+                    rec.history = lenient_list_newest(t, "history", &mut out);
+                    state.focus = rec;
+                }
+                None => out.push(note("focus", "not a table; ignored")),
             }
         }
         out.extend(state.validate());
@@ -238,7 +372,7 @@ impl AppState {
     pub fn to_toml_string(&self) -> Result<String, String> {
         let body = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
         Ok(format!(
-            "# Focus Clock runtime state (timers, stopwatch). Written by the application; safe to delete.\n{body}"
+            "# Focus Clock runtime state (timers, stopwatch, focus mode). Written by the application; safe to delete.\n{body}"
         ))
     }
 
@@ -290,6 +424,20 @@ impl AppState {
         for h in &mut sw.history {
             h.total_ms = h.total_ms.min(MAX_MS);
             h.laps = h.laps.min(u32::try_from(MAX_LAP_RECORDS).unwrap_or(200));
+        }
+        let f = &mut self.focus;
+        f.planned_ms = f.planned_ms.min(MAX_FOCUS_PHASE_MS);
+        f.cycle_done = f.cycle_done.min(MAX_FOCUS_CYCLE);
+        f.remaining_ms = f.remaining_ms.map(|r| r.min(MAX_FOCUS_PHASE_MS));
+        if f.history.len() > MAX_FOCUS_HISTORY {
+            let excess = f.history.len() - MAX_FOCUS_HISTORY;
+            f.history.drain(..excess); // keep the newest
+            out.push(note("focus.history", "too many entries; oldest dropped"));
+        }
+        for h in &mut f.history {
+            h.planned_ms = h.planned_ms.min(MAX_FOCUS_PHASE_MS);
+            h.actual_ms = h.actual_ms.min(h.planned_ms);
+            h.ended_ms = h.ended_ms.max(h.started_ms);
         }
         out
     }
@@ -449,5 +597,162 @@ deadline_ms = 1
         assert_eq!(s, AppState::default());
         assert_eq!(corr.len(), 3);
         assert!(AppState::from_toml_str("= = =").is_err());
+    }
+
+    fn focus_rec() -> FocusRec {
+        FocusRec {
+            state: FocusStateKind::Running,
+            phase: FocusPhaseKind::ShortBreak,
+            planned_ms: 300_000,
+            started_ms: Some(1_800_000_000_000),
+            deadline_ms: Some(1_800_000_300_000),
+            remaining_ms: None,
+            since_ms: None,
+            cycle_done: 2,
+            history: vec![FocusSessionRec {
+                phase: FocusPhaseKind::Focus,
+                outcome: FocusOutcomeKind::Completed,
+                started_ms: 1_799_999_000_000,
+                ended_ms: 1_800_000_500_000,
+                planned_ms: 1_500_000,
+                actual_ms: 1_500_000,
+            }],
+        }
+    }
+
+    #[test]
+    fn focus_state_round_trips() {
+        let s = AppState {
+            focus: focus_rec(),
+            ..AppState::default()
+        };
+        let (back, corr) = AppState::from_toml_str(&s.to_toml_string().unwrap()).unwrap();
+        assert_eq!(back, s);
+        assert!(corr.is_empty(), "{corr:?}");
+    }
+
+    #[test]
+    fn one_bad_focus_entry_is_dropped_and_the_rest_survive() {
+        let doc = r#"
+[focus]
+state = "paused"
+phase = "focus"
+planned_ms = 1500000
+started_ms = 1
+remaining_ms = 60000
+
+[[focus.history]]
+phase = "focus"
+outcome = "completed"
+started_ms = 1
+ended_ms = 2
+planned_ms = 3
+actual_ms = 3
+
+[[focus.history]]
+phase = "dancing"
+outcome = "completed"
+started_ms = 1
+ended_ms = 2
+planned_ms = 3
+actual_ms = 3
+
+[[focus.history]]
+phase = "short_break"
+outcome = "skipped"
+started_ms = 5
+ended_ms = 6
+planned_ms = 7
+actual_ms = 1
+"#;
+        let (s, corr) = AppState::from_toml_str(doc).unwrap();
+        assert_eq!(s.focus.state, FocusStateKind::Paused);
+        assert_eq!(s.focus.history.len(), 2);
+        assert_eq!(corr.len(), 1, "{corr:?}");
+    }
+
+    #[test]
+    fn a_bad_focus_header_resets_the_engine_but_keeps_other_state() {
+        let doc = "[focus]\nstate = \"exploding\"\n\n[[timers]]\nid = 1\nname = \"keep\"\nduration_ms = 5000\n";
+        let (s, corr) = AppState::from_toml_str(doc).unwrap();
+        assert_eq!(s.focus, FocusRec::default());
+        assert_eq!(s.timers.len(), 1);
+        assert!(corr.iter().any(|c| c.field == "focus"));
+        let (s, _) = AppState::from_toml_str("focus = 3\n").unwrap();
+        assert_eq!(s.focus, FocusRec::default());
+    }
+
+    #[test]
+    fn hostile_focus_values_are_clamped_and_history_capped() {
+        let mut doc = String::from(
+            "[focus]\nstate = \"paused\"\nplanned_ms = 9223372036854775807\nremaining_ms = 9223372036854775807\ncycle_done = 4000000000\n",
+        );
+        for i in 0..1500_i64 {
+            doc.push_str(&format!(
+                "[[focus.history]]\nphase = \"focus\"\noutcome = \"completed\"\nstarted_ms = {}\nended_ms = 5\nplanned_ms = 9223372036854775807\nactual_ms = 9223372036854775807\n",
+                10 + i
+            ));
+        }
+        let (s, _) = AppState::from_toml_str(&doc).unwrap();
+        let f = &s.focus;
+        assert_eq!(f.planned_ms, MAX_FOCUS_PHASE_MS);
+        assert_eq!(f.remaining_ms, Some(MAX_FOCUS_PHASE_MS));
+        assert_eq!(f.cycle_done, MAX_FOCUS_CYCLE);
+        assert_eq!(f.history.len(), MAX_FOCUS_HISTORY);
+        assert!(
+            f.history
+                .iter()
+                .all(|h| h.actual_ms <= h.planned_ms && h.ended_ms >= h.started_ms)
+        );
+        assert_eq!(
+            f.history.last().unwrap().started_ms,
+            10 + 1499,
+            "newest kept"
+        );
+    }
+
+    #[test]
+    fn a_completely_full_state_file_stays_readable_under_the_size_cap() {
+        // Worst case the app can legitimately write: every list at its cap, longest names.
+        let mut s = AppState::default();
+        for id in 0..MAX_TIMER_RECORDS as u32 {
+            let mut t = timer(id);
+            t.name = "N".repeat(MAX_TIMER_NAME_CHARS);
+            s.timers.push(t);
+        }
+        s.stopwatch.laps = vec![
+            LapRec {
+                split_ms: MAX_MS,
+                total_ms: MAX_MS
+            };
+            MAX_LAP_RECORDS
+        ];
+        s.stopwatch.history = vec![
+            SessionRec {
+                ended_ms: i64::MAX,
+                total_ms: MAX_MS,
+                laps: 200
+            };
+            MAX_HISTORY_RECORDS
+        ];
+        s.focus = focus_rec();
+        s.focus.history = vec![
+            FocusSessionRec {
+                phase: FocusPhaseKind::ShortBreak,
+                outcome: FocusOutcomeKind::Completed,
+                started_ms: i64::MAX - 1,
+                ended_ms: i64::MAX,
+                planned_ms: MAX_FOCUS_PHASE_MS,
+                actual_ms: MAX_FOCUS_PHASE_MS,
+            };
+            MAX_FOCUS_HISTORY
+        ];
+        // The app must never write a file it cannot read back (the store would quarantine it as corrupt), so the
+        // worst case has to stay under the cap with a margin (here: at most 80 %).
+        let bytes = s.to_toml_string().unwrap().len() as u64;
+        assert!(
+            bytes * 5 < MAX_STATE_BYTES * 4,
+            "{bytes} bytes is too close to the {MAX_STATE_BYTES} cap"
+        );
     }
 }

@@ -86,12 +86,13 @@ OS/winit events ─► egui input ─► Dashboard::show ─► UiAction ─► 
                        focus-renderer callbacks (prepare → paint)
 
 Each frame, before drawing:  ClockWatch.observe → TimerSet.on_clock_jump · TimerSet.tick → TimerEvents · build read-only
-TimerView / StopwatchView / WorldRow lists → FrameContext.   UiAction::Timer / ::Stopwatch commands are executed by the
+FocusEngine.tick → FocusEvents · build read-only TimerView / StopwatchView / WorldRow / FocusView (+ FocusStats on the Focus page)
+lists → FrameContext.   UiAction::Timer / ::Stopwatch / ::Focus commands are executed by the
 shell against the focus-core engines and persisted to state.toml (debounced, atomic).
 ```
 
 `UiAction` is the *only* channel from UI to side effects; timer/stopwatch changes travel as `UiAction::Timer(cmd)` /
-`UiAction::Stopwatch(cmd)` and are executed by the shell against `focus-core` engines. Engines report back through
+`UiAction::Stopwatch(cmd)` / `UiAction::Focus(cmd)` and are executed by the shell against `focus-core` engines. Engines report back through
 `TimerEvent`s from `tick`, consumed once per frame, and through read-only `*View` structs. No background threads are
 required until audio/notifications need them.
 

@@ -42,13 +42,20 @@ control is reachable by keyboard; (4) no default-looking widgets; (5) security-r
 * **Keyboard:** see [PRODUCT_SPEC.md](PRODUCT_SPEC.md) §5. Shortcuts are ignored while a text field has focus (the
   timer name/duration fields); `Esc` leaves the field first.
 * **Pages (M2/M3):** `Tab` / `Shift+Tab` (or the tabs in the status bar) switch the centre area between CLOCK, TIMERS,
-  STOPWATCH and WORLD. The side columns, hint bar and settings overlay stay as on the clock page.
+  STOPWATCH, FOCUS and WORLD. The side columns, hint bar and settings overlay stay as on the clock page.
   * *Timers:* `↑/↓` select · `Space` start/pause/resume (or dismiss when elapsed) · `R` reset · `Del`/`Backspace` remove ·
     `N` new timer (name field, `Tab` to the duration field, `Enter` adds) · `1`–`9` start preset *n* · `Enter` dismisses alerts.
     Durations: `25:00`, `1:30:00`, `90s`, `5m`, `1h30m`, or bare minutes.
   * *Stopwatch:* `Space` start/pause · `L` lap · `R` reset (archives the run in the session history).
+  * *Focus (M4):* `Space` start/pause/resume — or begin the phase that is waiting · `N` skip to the next phase · `R` stop
+    (back to idle) · `Z` distraction-free view. Shows phase, countdown, progress bar, cycle dots (`● ● ○ ○`), today's
+    sessions vs goal, focus time, streak, a 7-day bar chart and the 8 most recent phases (`CLEAR` forgets the history).
+    **Zen view:** hides the status bar, side columns and key hints — only phase, countdown, progress and dots remain;
+    `Z`, `Esc` or `Tab` leave it. A finished phase is still announced there (pulsing headline).
   * *World:* read-only; zones come from `[world]` in `config.toml`.
-* **Alerts:** an elapsed timer shows a pulsing banner under the status bar on *every* page until dismissed (`Enter` or click).
+* **Alerts:** a finished focus phase shows the same banner on every page except Focus (where the headline and sub-line pulse
+  instead; `Enter`/click starts the next phase), and a `FOCUS 18:23 2/4` entry leads the clock-page ticker.
+  An elapsed timer shows a pulsing banner under the status bar on *every* page until dismissed (`Enter` or click).
   With `effects.animation_speed = 0` the banner is static (no pulse). A running timer/stopwatch is summarised on the clock
   page in a ticker line under the clock (`TEA 02:44 · FOCUS 24:44 · SW 00:00:09`).
 * Keyboard focus is dropped outside text fields so that egui's Tab/arrow focus navigation cannot swallow the shortcuts.

@@ -1,7 +1,7 @@
 # Development Roadmap
 
 Legend: ✅ done & verified · 🟡 partly done / verification limited · ⬜ not started.
-Current milestone: **M2/M3 done on Linux** (🟡: Windows unverified; toast/audio and native power events deferred). Next: M4.
+Current milestone: **M4 done on Linux** (🟡: Windows unverified; toast/audio and native power events deferred). Next: M5.
 
 ## M0 — Bootstrap ✅
 
@@ -53,9 +53,19 @@ Decisions: [ADR-0007](decisions/0007-clock-discontinuity-detection.md).
 | Windows power / time-change events (`focus-platform`, first `windows` crate use) | ⬜ deferred | unsafe FFI, untestable on the dev machine; see ADR-0007 |
 | Windows manual verification of sleep/resume and clock changes | ⬜ | checklist in TESTING.md §6 |
 
-## M4 — Focus mode ⬜
+## M4 — Focus mode 🟡
 
-Pomodoro state machine, daily goals, history, derived statistics, distraction-free presentation mode.
+Decisions: [ADR-0009](decisions/0009-focus-mode.md). Verified on Linux only (unit tests + software-Vulkan runs).
+
+| Item | Status | Notes |
+|---|---|---|
+| `focus-core::focus` pure state machine (`Idle → Focus → Short/Long break`, pause/resume, skip, stop, auto-advance) | ✅ | deadline-based, `ManualTimeSource` tests |
+| Honest outcomes (completed / skipped / stopped / **missed**), clock-jump policy, restart recovery | ✅ | missed is recorded, never counted (ADR-0007/0009) |
+| Daily goal, 7-day chart, streak, totals — derived from history, DST/zone-aware | ✅ | |
+| History in `state.toml` (≤ 1000, newest kept, sorted on load) + `[focus]` config | ✅ | two validation layers; size-cap headroom test |
+| Focus page, cycle dots, ticker + banner integration, distraction-free (zen) view | ✅ | ran under Xvfb/llvmpipe; mouse clicks not exercised |
+| In-app editor for `[focus]` settings | ⬜ | edit `config.toml` for now |
+| Completion sound / OS toast | ⬜ deferred | ADR-0008 |
 
 ## M5 — Layout & theme engine ⬜
 
@@ -86,4 +96,4 @@ never network/geolocation). Orbital scenes, day/night visualisation.
 1. Run the app on real Windows 11 hardware, tick the manual checklists in [TESTING.md](TESTING.md) §5–6 (including the new
    M2/M3 items: sleep/resume with a running timer, clock changes, restart recovery) and record results in CLAUDE.md.
 2. Decide on completion sound / toast (ADR + threat review) and on native Windows power events (ADR-0007).
-3. Then begin **M4** (Focus mode) with the pure `Idle → Focus → Break` state machine, reusing the timer/state infrastructure.
+3. In-app editors for the world list, timer presets and `[focus]` settings (validation already exists in `focus-config`), then **M5** (layout & theme engine).

@@ -33,6 +33,14 @@ impl ClockZone {
     pub fn iana(name: &str) -> Option<Self> {
         TimeZone::get(name).ok().map(Self::Iana)
     }
+
+    /// The concrete zone this display zone resolves to right now (crate-internal: keeps jiff types private).
+    pub(crate) fn time_zone(&self) -> TimeZone {
+        match self {
+            Self::System => TimeZone::system(),
+            Self::Iana(tz) => tz.clone(),
+        }
+    }
 }
 
 /// Granularity at which the displayed digits change.

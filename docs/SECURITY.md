@@ -98,6 +98,22 @@ device directly. A plugin system requires a dedicated threat-model update and AD
 | Deferred on security grounds | Native Windows power/time-change events (needs `windows` crate + `unsafe` FFI — ADR-0007) and audio/toast notifications (new dependencies — ADR-0006) were **not** added; each requires its own ADR and threat review |
 | Not verified | See §"Verification" in CLAUDE.md: no Windows firewall/Procmon check yet; `state.toml` permissions inherit the per-user directory's ACLs (not changed) |
 
+### M4 (focus mode) — security steps taken
+
+| Step | Result |
+|---|---|
+| **No new dependencies** (`Cargo.toml`/`Cargo.lock` unchanged), no network code, no `unsafe`, no OS calls | ✔ `git diff --stat` shows no manifest or lockfile change; `unsafe_code = forbid` still compiler-enforced. Sound/toast remain deferred (ADR-0008) |
+| Threat review **before** writing code (ADR-0009) | The only new persistent surface is one more list in `state.toml` that grows for as long as the app is used. Mitigations decided up front: hard cap (1000), newest kept, derived statistics (no stored counters to forge), size-cap headroom test |
+| `[focus]` config section | Six scalars, all clamped on load (`focus-config`) **and** again on every use (`FocusSettings` accessors in `focus-core`). Tests: zero, `u32::MAX`-scale, negative (type error → only `[focus]` resets), wrong type for the whole section, round trip |
+| `state.toml` focus data treated as untrusted at **two** layers | `focus-config::state`: per-entry lenient parse (one bad history entry is dropped, the rest survive; a bad engine header resets only the engine), durations ≤ 180 min, cycle ≤ 12, `ended ≥ started`, `actual ≤ planned`, ≤ 1000 entries. `FocusEngine::restore` re-validates: unrepresentable instants dropped, state tag without payload → Idle, `started ≤ deadline`, remaining ≤ planned. Hostile tests: `i64::MAX`/`MIN` instants, `u64::MAX` durations, `cycle_done = 4 000 000 000`, 1500-entry history, unknown enum value, end-before-start |
+| **Bug found by testing, fixed:** history cap kept the *oldest* entries | The lenient list reader examined only the first 1000 array entries, so an oversized history kept the oldest rather than the newest. Added a newest-first variant (also applied to the stopwatch history, which had the same flaw). Test: 1500 entries → newest kept |
+| **Bug found in a real run, fixed:** unordered history | A seeded `state.toml` with entries out of order made "recent sessions" non-chronological, and would have made the 1000-cap drop the wrong entries. `restore` now sorts by end time *before* capping. Two tests; **mutation-checked** (removing the sort makes both fail) |
+| Write-what-you-can-read invariant | Worst-case `state.toml` (every list at its cap, 19-digit numbers) is ~190 KB against the 256 KiB read cap; test asserts ≤ 80 %. Otherwise the app could write a file it then quarantines as corrupt |
+| Arithmetic | Checked/saturating everywhere (`checked_add`, `saturating_*`, `Timestamp::MIN/MAX` and `u64::MAX` inputs covered by a no-panic test); day bucketing uses the civil date → UTC-midnight index, no hand-rolled calendar maths |
+| Honest statistics as a safety property | `Missed` phases are never counted and reset the cycle; counters are derived from the history on demand, so nothing can be inflated by editing a stored number |
+| Panics outside tests | None added (`unwrap`/`expect` remain clippy-denied; no `#[allow]` added) |
+| Not verified | Windows behaviour (sleep/resume with a running phase, DST day buckets in a real zone, `state.toml` on NTFS); firewall/Procmon no-network check still outstanding |
+
 ## 7. Reporting
 
 Private project: report issues directly to the maintainer. If published, add a `SECURITY` contact here.

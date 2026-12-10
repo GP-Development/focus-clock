@@ -13,10 +13,10 @@
 //! * [`stopwatch`]: monotonic [`Stopwatch`] with laps and history.
 //! * [`watch`]: [`ClockWatch`] wall-clock jump / resume detection (ADR-0007).
 //! * [`world`]: [`WorldClock`] rows for several IANA zones.
-//!
-//! Planned here (not yet implemented): focus sessions — see `docs/DATA_MODEL.md`.
+//! * [`focus`]: Pomodoro [`FocusEngine`] with derived [`FocusStats`] (ADR-0009).
 
 pub mod engine;
+pub mod focus;
 pub mod format;
 pub mod progress;
 pub mod source;
@@ -26,6 +26,10 @@ pub mod watch;
 pub mod world;
 
 pub use engine::{ClockEngine, ClockSnapshot, ClockZone, Tick};
+pub use focus::{
+    FocusCommand, FocusEngine, FocusEvent, FocusPhase, FocusRecord, FocusSession, FocusSettings,
+    FocusStats, FocusStatus, FocusView, Outcome, RecentSession,
+};
 pub use format::{DateParts, TimeFormat, TimeParts, format_date, format_offset, format_time};
 pub use progress::Progress;
 pub use source::{ManualTimeSource, SystemTimeSource, TimeSource};
