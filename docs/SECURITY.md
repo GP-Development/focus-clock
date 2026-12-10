@@ -132,6 +132,19 @@ device directly. A plugin system requires a dedicated threat-model update and AD
 | Panics outside tests | None added (`unwrap`/`expect` remain clippy-denied; no `#[allow]` added — clippy's `field_reassign_with_default` in new tests was fixed in the tests instead) |
 | Not verified | Windows: NTFS mtime granularity for hot reload (size is also compared, so edits that change the size are always seen), junction/reparse-point behaviour in `themes/`, `%APPDATA%` ACLs; a deliberately malicious *binary* theme was only tested through the garbage-bytes/UTF-8 cases |
 
+### CI release workflow — security steps taken
+
+| Step | Result |
+|---|---|
+| Threat review before writing | Risks: a release built from unreviewed code, a mislabelled version, a leaked write token reaching build scripts, script injection through the tag name, third-party action supply chain, accidental releases |
+| Trigger limited to tags | Runs only on pushed `v*.*.*` tags — never on `pull_request`, branch pushes or manual dispatch, so PR code from forks gets no secrets/write token |
+| Strict tag validation | Official SemVer 2.0 regex; must equal `Cargo.toml` version; tagged commit must be an ancestor of `main` (releases only from reviewed, merged code) |
+| Least privilege | Workflow default `contents: read`; build job read-only with `persist-credentials: false`; only the separate `publish` job has `contents: write`, and it builds/checks out nothing |
+| No script injection | Tag/repo names enter shell steps via `env:`, never `${{ }}` inside scripts |
+| Minimal supply chain | Only first-party `actions/*` (checkout, upload/download-artifact); no third-party release actions; release created with the preinstalled `gh` CLI; builds use `--locked`; no secrets used |
+| Integrity for users | `SHA256SUMS.txt` published beside the zip; font licence and `LICENSE` bundled |
+| **Not done / limits** | Actions are referenced by major tag (`@v4`), **not pinned to commit SHAs** — SHAs could not be looked up in this session; pin them (and enable Dependabot for actions) as a follow-up. `cargo audit`/`cargo deny` are not run by the workflow. Artifacts are unsigned and have no build-provenance attestation. The workflow itself has **never been run**. Recommend a tag-protection ruleset on `v*` so only maintainers can create release tags |
+
 ## 7. Reporting
 
 Private project: report issues directly to the maintainer. If published, add a `SECURITY` contact here.
