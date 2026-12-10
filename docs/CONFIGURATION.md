@@ -82,6 +82,17 @@ name      = ""                    # optional, ≤ 32 characters
 latitude  = 0.0                   # -90..90, north positive.  Out of range/NaN ⇒ reset AND disabled (not clamped)
 longitude = 0.0                   # -180..180, east positive
 
+[stars]                           # M8 — the STARS page (ADR-0013); toggles also on the page: B V G O D
+constellations = true
+labels         = true
+grid           = false
+orbits         = true
+deep_sky       = true
+brightness     = 1.0              # 0.2..=3.0 (clamped)
+
+[stars.online]                    # M8 — optional fetch (ADR-0014). OFF by default; needs a build with `--features online`
+enabled = false                   # read at start-up. Contacts only ssd-api.jpl.nasa.gov (HTTPS, no redirects); cache: online-cache.toml
+
 [timers]                          # M2 — at most 12 presets; the first nine get number keys on the Timers page
 presets = [
   { name = "FOCUS",       seconds = 1500 },

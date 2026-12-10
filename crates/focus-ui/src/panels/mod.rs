@@ -5,6 +5,7 @@ pub mod clock;
 pub mod focus;
 pub mod settings;
 pub mod sky;
+pub mod stars;
 pub mod status;
 pub mod stopwatch;
 pub mod telemetry;

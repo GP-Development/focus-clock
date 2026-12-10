@@ -207,6 +207,7 @@ pub fn draw_hints(painter: &Painter, rect: Rect, page: Page, colors: &UiColors, 
         }
         Page::Stopwatch => "SPACE START/PAUSE   L LAP   R RESET   ",
         Page::Focus => "SPACE START/PAUSE   N SKIP   R STOP   Z ZEN VIEW   ",
+        Page::Stars => "DRAG LOOK   WHEEL ZOOM   1-6 SCALE   / SEARCH   [ ] TIME   SPACE PAUSE   ",
         Page::World | Page::Sky => "",
     };
     let long = format!(

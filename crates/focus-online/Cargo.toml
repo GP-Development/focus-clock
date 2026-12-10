@@ -1,0 +1,27 @@
+[package]
+name = "focus-online"
+description = "Optional online data layer (M8, ADR-0014): allow-listed HTTPS fetch of JPL small-body elements. Only linked into builds with the app's `online` feature."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# The only code in the workspace that can open a network connection. Off by default.
+net = ["dep:ureq"]
+
+[dependencies]
+focus-config.workspace = true
+focus-cosmos.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+ureq = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

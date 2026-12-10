@@ -17,6 +17,7 @@ use crate::panels::clock::{self, ClockView};
 use crate::panels::focus::{self as focus_panel, FocusPanelView};
 use crate::panels::settings::{self, SettingsView};
 use crate::panels::sky::{self as sky_panel, SkyView};
+use crate::panels::stars::{StarsInputs, StarsPage};
 use crate::panels::status::{self, StatusView};
 use crate::panels::stopwatch::{self as sw_panel, StopwatchPanelView};
 use crate::panels::timers::{self as timers_panel, TimersState, TimersView};
@@ -111,6 +112,10 @@ pub struct Dashboard {
     flash: Option<(String, f64)>,
     alerting: bool,
     zen: bool,
+    /// The STARS page (M8); built the first time it is shown (loads the embedded catalogue).
+    stars: Option<Box<StarsPage>>,
+    /// Online small bodies waiting to be handed to the Stars page (optional online layer, ADR-0014).
+    pending_online: Option<Vec<focus_cosmos::OnlineBody>>,
 }
 
 impl Dashboard {
@@ -141,9 +146,16 @@ impl Dashboard {
             flash: None,
             alerting: false,
             zen: false,
+            stars: None,
+            pending_online: None,
         };
         dash.sync_scene_ramp();
         dash
+    }
+
+    /// Supplies (or clears, with an empty list) the online small bodies for the Stars page.
+    pub fn set_online_bodies(&mut self, bodies: Vec<focus_cosmos::OnlineBody>) {
+        self.pending_online = Some(bodies);
     }
 
     /// Supplies the available themes (built-ins plus user themes) and any problems found while loading them.
@@ -259,7 +271,14 @@ impl Dashboard {
     #[must_use]
     pub fn is_animating(&self) -> bool {
         let e = &self.config.effects;
-        e.animation_speed > 0.0 && (e.background || self.config.panels.ascii || self.alerting)
+        let stars_busy = self.page == Page::Stars
+            && self
+                .stars
+                .as_ref()
+                .is_some_and(|s| s.is_active(self.last_input_time.unwrap_or(0.0)));
+        stars_busy
+            || e.animation_speed > 0.0
+                && (e.background || self.config.panels.ascii || self.alerting)
     }
 
     /// `0..=1` pulse for alerts; constant `1.0` when animation is switched off (reduced motion).
@@ -474,6 +493,17 @@ impl Dashboard {
                 if out.toggle_zen {
                     self.zen = !self.zen;
                 }
+            }
+            Page::Stars => {
+                let now = fc.clock.utc.as_millisecond() as f64 / 1000.0;
+                let page = self
+                    .stars
+                    .get_or_insert_with(|| Box::new(StarsPage::new(now)));
+                if let Some(b) = self.pending_online.take() {
+                    page.set_online_bodies(&b);
+                }
+                let acts = page.handle_keys(ctx, &mut self.config.stars, now);
+                actions.extend(acts);
             }
             Page::Clock | Page::World | Page::Sky => {}
         }
@@ -873,6 +903,28 @@ impl Dashboard {
                     unit: u,
                 },
             ),
+            Page::Stars => {
+                let now = fc.clock.utc.as_millisecond() as f64 / 1000.0;
+                let loc = &self.config.location;
+                let observer = (loc.enabled).then_some((loc.latitude, loc.longitude));
+                let hints = self.config.panels.hints;
+                let page = self
+                    .stars
+                    .get_or_insert_with(|| Box::new(StarsPage::new(now)));
+                let acts = page.draw(
+                    ui,
+                    l.center,
+                    &StarsInputs {
+                        unix_s: now,
+                        observer,
+                        config: &self.config.stars,
+                        hints,
+                        colors: &c,
+                        unit: u,
+                    },
+                );
+                actions.extend(acts);
+            }
         }
         if let Some(r) = l.left {
             telemetry::draw(
@@ -1447,7 +1499,126 @@ mod tests {
         run(&mut d, 1280.0, 720.0, 1, key(Key::Tab, true));
         assert_eq!(d.page(), Page::Clock);
         run(&mut d, 1280.0, 720.0, 1, key(Key::Tab, true));
-        assert_eq!(d.page(), Page::Sky, "wraps backwards");
+        assert_eq!(d.page(), Page::Stars, "wraps backwards");
+    }
+
+    fn to_stars(d: &mut Dashboard, w: f32, h: f32) {
+        for _ in 0..6 {
+            run(d, w, h, 1, key(Key::Tab, false));
+        }
+        assert_eq!(d.page(), Page::Stars);
+    }
+
+    #[test]
+    fn the_stars_page_renders_every_scale_at_many_sizes_with_and_without_a_location() {
+        for enabled in [false, true] {
+            for (w, h) in [
+                (320.0, 240.0),
+                (640.0, 400.0),
+                (1280.0, 720.0),
+                (3840.0, 2160.0),
+            ] {
+                let mut cfg = AppConfig::default();
+                cfg.location.enabled = enabled;
+                cfg.location.latitude = 51.5;
+                cfg.location.longitude = -0.1;
+                let mut d = Dashboard::new(cfg, Theme::chronos(), None);
+                to_stars(&mut d, w, h);
+                for k in [
+                    Key::Num1,
+                    Key::Num2,
+                    Key::Num3,
+                    Key::Num4,
+                    Key::Num5,
+                    Key::Num6,
+                ] {
+                    run(&mut d, w, h, 2, key(k, false));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stars_overlay_keys_toggle_the_config_and_ask_for_it_to_be_saved() {
+        let mut d = dash();
+        to_stars(&mut d, 1280.0, 720.0);
+        assert!(d.config().stars.constellations);
+        let actions = run(&mut d, 1280.0, 720.0, 1, key(Key::B, false));
+        assert!(!d.config().stars.constellations);
+        assert!(actions.contains(&UiAction::ConfigChanged));
+        run(&mut d, 1280.0, 720.0, 1, key(Key::G, false));
+        assert!(d.config().stars.grid);
+        run(&mut d, 1280.0, 720.0, 1, key(Key::V, false));
+        run(&mut d, 1280.0, 720.0, 1, key(Key::O, false));
+        run(&mut d, 1280.0, 720.0, 1, key(Key::D, false));
+        let c = &d.config().stars;
+        assert!(!c.labels && !c.orbits && !c.deep_sky);
+        assert!(!c.online.enabled, "no key can switch the network on");
+    }
+
+    #[test]
+    fn stars_page_survives_time_travel_search_and_a_mouse_session() {
+        let mut d = dash();
+        to_stars(&mut d, 1280.0, 720.0);
+        for k in [
+            Key::CloseBracket,
+            Key::CloseBracket,
+            Key::CloseBracket,
+            Key::Space,
+            Key::OpenBracket,
+            Key::Comma,
+            Key::Period,
+            Key::Num0,
+            Key::R,
+        ] {
+            run(&mut d, 1280.0, 720.0, 1, key(k, false));
+        }
+        // Search: open, type, move, choose.
+        run(&mut d, 1280.0, 720.0, 2, key(Key::Slash, false));
+        run(
+            &mut d,
+            1280.0,
+            720.0,
+            2,
+            vec![egui::Event::Text("mars".to_owned())],
+        );
+        run(&mut d, 1280.0, 720.0, 1, key(Key::ArrowDown, false));
+        run(&mut d, 1280.0, 720.0, 2, key(Key::Enter, false));
+        // Mouse: drag and wheel, then click in the middle of the view.
+        let c = egui::pos2(640.0, 360.0);
+        run(&mut d, 1280.0, 720.0, 1, vec![egui::Event::PointerMoved(c)]);
+        run(&mut d, 1280.0, 720.0, 1, vec![egui::Event::Zoom(1.3)]);
+        for scale_key in [
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num1,
+        ] {
+            run(&mut d, 1280.0, 720.0, 1, key(scale_key, false));
+            run(
+                &mut d,
+                1280.0,
+                720.0,
+                1,
+                vec![
+                    egui::Event::PointerButton {
+                        pos: c,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Modifiers::NONE,
+                    },
+                    egui::Event::PointerButton {
+                        pos: c,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_eq!(d.page(), Page::Stars);
     }
 
     #[test]

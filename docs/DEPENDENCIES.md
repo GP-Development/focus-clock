@@ -23,6 +23,9 @@ Versions below are the resolved versions in `Cargo.lock` (351 packages in total,
 | serde | 1.0.230 | config | Config (de)serialisation. |
 | toml | 1.2.3 | config | Config file format. |
 | tracing / tracing-subscriber | 0.1.44 / 0.3.23 | app | Structured, local-only logging to stderr. |
+| vsop87 | 3.0 | cosmos | VSOP87A planetary positions (pure Rust). `default-features = false` drops its only `unsafe` code (an AVX fast path). ADR-0013. |
+| serde_json | 1.0.157 | online | Strict JSON parsing of the JPL response (optional crate, only linked with `online`). |
+| ureq | 3.6.0 | online (optional, `net`) | Blocking HTTPS client, rustls + bundled roots (`webpki-roots`, licence CDLA-Permissive-2.0). Only compiled with the app's `online` feature; absent from the default build (`cargo tree` shows no ureq/rustls/ring). ADR-0014. Transitive: rustls, ring, ureq-proto, … |
 | tempfile | 3.27.0 | config (dev) | Isolated temp dirs in store tests. |
 
 ### Deliberately not used
@@ -64,3 +67,7 @@ Source: JetBrains Mono v2.304, official GitHub release, SIL OFL 1.1. Fonts are e
 3. `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
 4. `cargo audit && cargo deny check`.
 5. Update this file and the SECURITY.md log.
+
+## M8 data (not crates)
+
+`assets/cosmos/cosmos.fcos` is built by `tools/build_cosmos_data.py` from SHA-256-pinned HYG v4.1 (**CC BY-SA 4.0**) and d3-celestial (BSD-3-Clause). Attribution and licence: `assets/cosmos/NOTICE.md`. **Owner decision:** CC BY-SA is share-alike for the derived data file; the Rust code stays MIT.

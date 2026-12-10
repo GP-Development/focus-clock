@@ -25,8 +25,8 @@ pub use layout::{GRID, LayoutConfig, LayoutMode, NormRect, PanelId};
 pub use schema::{
     AppConfig, AsciiConfig, ClockConfig, Correction, DisplayConfig, EffectsConfig, FocusConfig,
     HourFormat, LocationConfig, MAX_LOCATION_NAME_CHARS, PanelsConfig, PerformanceConfig,
-    PerformanceProfile, PostConfig, RampChoice, SCHEMA_VERSION, TimerPreset, TimersConfig,
-    WorldConfig, WorldZone, clean_text, is_zone_name_shape,
+    PerformanceProfile, PostConfig, RampChoice, SCHEMA_VERSION, StarsConfig, StarsOnlineConfig,
+    TimerPreset, TimersConfig, WorldConfig, WorldZone, clean_text, is_zone_name_shape,
 };
 pub use state::{
     AppState, FocusOutcomeKind, FocusPhaseKind, FocusRec, FocusSessionRec, FocusStateKind, LapRec,

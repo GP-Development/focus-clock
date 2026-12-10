@@ -6,7 +6,7 @@ If this file and the code disagree, the code wins — then fix this file.
 ## A. Project summary
 Focus Clock: offline, GPU-accelerated fullscreen clock for **Windows 11 x64**, Rust, egui/eframe + wgpu/WGSL.
 Product spec: `docs/PRODUCT_SPEC.md`. Roadmap: `docs/DEVELOPMENT_ROADMAP.md`.
-Non-goals (do not add without an ADR): network, accounts, telemetry, plugins, backend, auto-update.
+Non-goals (do not add without an ADR): accounts, telemetry, plugins, backend, auto-update. **Network** exists only as the optional, default-OFF `online` cargo feature (ADR-0014); the default build contains no networking code.
 
 ## B. Security first (owner's top priority — applies to everything)
 1. **Say what security step you are taking, and record it** in `docs/SECURITY.md` §6 (the security log).
@@ -24,6 +24,8 @@ renderer: no workspace deps · core/ascii/config: no GUI/GPU deps · platform: o
 ```
 - `focus-core` — time model (`TimeSource`), DST-aware progress, formatting, **timers, stopwatch, world clock, clock-jump watch, focus (Pomodoro) engine + derived statistics, `sky::SkyReport`** (ADR-0006/0007/0009/0012). The **only** crate that depends on jiff (ADR-0005; `focus_core::Timestamp` is a re-export).
 - `focus-ascii` — ASCII grids/ramps/box drawing/orbit scene/moon disc. Pure and deterministic.
+- `focus-cosmos` — M8 universe model (ADR-0013): embedded `assets/cosmos/cosmos.fcos` catalogue decoder, frames/sidereal time, VSOP87 planets, Meeus Moon, Kepler small bodies, procedural Milky Way/belts/web, curated Local Group, orbit + sky cameras, `SimClock`, `Cosmos` registry/search/info with per-object `Provenance`. Pure (glam + vsop87). `focus-ui` depends on it; the GPU side is `focus-renderer::stars` + `assets/shaders/stars.wgsl`.
+- `focus-online` — optional (ADR-0014): URL policy (one allow-listed host), JPL SBDB parser, `online-cache.toml`; socket code only behind its `net` feature; linked only by `focus-clock --features online`. The only crate allowed to touch the network.
 - `focus-astro` — sun position, sunrise/sunset/civil twilight/solar noon, moon phase (ADR-0012). Pure maths, **zero dependencies**; only `focus-core` depends on it.
 - `focus-config` — `config.toml` + `state.toml` schemas (plain primitives), themes (palette + typography/borders/spacing/ASCII/animation, contrast floor), `layout` (persisted band-relative rectangles + pure move/resize geometry), `ThemeCatalog` (built-in + validated user themes from `themes/`, polled change detection — ADR-0010), generic `TomlStore<D: Document>` (atomic save, size cap, quarantine). Add a new persisted file by implementing `Document`, not by copying the store. I/O only in `store` and `theme_store`.
 - `focus-platform` — config dir, system time-zone name.
@@ -89,18 +91,20 @@ on Linux only; check `git log`/`git status` for what has actually landed).
   (`windows` crate + `unsafe`), in-app editing of the world-clock list / timer presets / `[focus]` settings; named/per-page layouts, per-theme effect defaults and an in-app theme editor (M5 scope trimmed, ADR-0010). No dependency was added in M4 or M5.
 Next milestone: none planned (M8 would need a plan + ADR).
 
-## G. Verification status (Linux checks re-run 2026-12-10 after M7)
+* **Stars page (M8, ADR-0013/0014):** page `STARS` (7th tab). Keys `1`–`6` scale ladder (Sky, Solar, Stars, Galaxy, Group, Cosmos), drag look/orbit, wheel zoom, arrows pan, `[` `]` time rate, `Space` pause, `0` live, `,` `.` ∓1 day, `/` search, `B V G O D` overlays, click = info card with provenance. `[stars]` config; `[stars.online] enabled=false` + cargo feature `online` for JPL comets (read at start-up). Data licence: HYG is CC BY-SA 4.0 (`assets/cosmos/NOTICE.md`, owner decision). **Online layer never run against the live server.** Deferred: exoplanet hosts, moon-phase shading, planet textures.
+
+## G. Verification status (Linux checks re-run 2026-12-10 after M8)
 | Check | Result |
 |---|---|
 | `cargo fmt --all --check` | pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | pass (no `#[allow]` added) |
-| `cargo test --workspace` | pass — 343 tests (ascii 27, astro 12, app 25, config 77+16, core 114+5, platform 6, renderer 9, ui 52) |
-| `cargo audit` / `cargo deny check` | **not re-run after M7** (tools not installed in the session container). M6/M7 added no external dependency (`Cargo.lock` gains only the in-repo `focus-astro`), so the M5 result (audit: 351 crates, no findings; deny ok) still describes the same external set — re-run before release |
-| `cargo build --release -p focus-clock` | **not run after M7** |
+| `cargo test --workspace` | pass — 424 tests (343 before M8; cosmos 59, online 9 (10 with `--features net`), ui 59, config 79+16, renderer 13) |
+| `cargo audit` / `cargo deny check` | **re-run after M8:** audit 379 crates, no findings; deny ok both default and `--all-features` (`CDLA-Permissive-2.0` added to `deny.toml` for the optional `webpki-roots`) |
+| `cargo build --release -p focus-clock` | pass after M8 (Linux, default features). `--features online` was type-checked + clippy'd, not release-built |
 | `cargo check --workspace --target x86_64-pc-windows-gnu` | **not re-run after M7** (the Windows target is not installed in this container; M7 added no `cfg(windows)` code). Last pass: after M6 |
-| Real run (Linux, Xvfb + llvmpipe Vulkan, `--windowed`, xdotool) | **M7 exercised:** SKY page via real `Tab` presses with a London `[location]` (sunrise 07:54 / sunset 15:51 / 7h57 on 10 Dec — consistent with published almanac values; curve, next-event countdown, ASCII moon drawn) and with no location ("NO LOCATION SET" message). Not exercised: other zones/DST days in the real app (covered by unit tests only), high-DPI, small windows (pure-UI test only). **M6 exercised:** post off vs. on (strong settings), neutral post vs. off (pixel diff = only the ticking digits), real `Tab` page switch with post on; the 0.45 s glitch only inspected with the duration temporarily stretched to 8 s (restored). Shader gains were retuned after seeing aberration smear thin ASCII. **Not exercised:** `--fullscreen`, high-DPI, resize/run-time toggle with post on, any real GPU. M5/M4 runs: see TESTING.md §3 |
+| Real run (Linux, Xvfb + llvmpipe Vulkan, `--windowed`, xdotool) | **M8 exercised:** STARS page via real `Tab` presses at all six scales (screens inspected; label/HUD collisions and neighbourhood sprite size retuned and re-checked on the Sky and Stars screens only). **M7 exercised:** SKY page via real `Tab` presses with a London `[location]` (sunrise 07:54 / sunset 15:51 / 7h57 on 10 Dec — consistent with published almanac values; curve, next-event countdown, ASCII moon drawn) and with no location ("NO LOCATION SET" message). Not exercised: other zones/DST days in the real app (covered by unit tests only), high-DPI, small windows (pure-UI test only). **M6 exercised:** post off vs. on (strong settings), neutral post vs. off (pixel diff = only the ticking digits), real `Tab` page switch with post on; the 0.45 s glitch only inspected with the duration temporarily stretched to 8 s (restored). Shader gains were retuned after seeing aberration smear thin ASCII. **Not exercised:** `--fullscreen`, high-DPI, resize/run-time toggle with post on, any real GPU. M5/M4 runs: see TESTING.md §3 |
 | **Windows 11 (owner-reported, manual, M1 only)** | Owner confirmed: a successful Rust build runs; fullscreen toggle, high-DPI scaling and multi-monitor all work. Toolchain/GPU/scaling/frame times not recorded |
-| **Not verified** | **Everything M2–M7 on Windows** (timers, stopwatch, world, layout editor/themes folder/hot reload on NTFS, focus incl. sleep/resume and local-midnight/DST buckets, `state.toml` on NTFS — TESTING.md §6); MSVC link/release exe; DX12 as active backend; real-GPU frame times (incl. the cost of post-processing); firewall/Procmon no-network check |
+| **Not verified** | **Online layer vs. the live JPL server**; STARS on a real GPU / high-DPI / Windows; **everything M2–M7 on Windows** (timers, stopwatch, world, layout editor/themes folder/hot reload on NTFS, focus incl. sleep/resume and local-midnight/DST buckets, `state.toml` on NTFS — TESTING.md §6); MSVC link/release exe; DX12 as active backend; real-GPU frame times (incl. the cost of post-processing); firewall/Procmon no-network check |
 
 ## H. Known limitations
 - Time zones use jiff with a **bundled** IANA database (ADR-0005). Tz rule updates arrive only via `cargo update -p jiff-tzdb` — do this before each release. The Windows zone lookup (`GetDynamicTimeZoneInformation` inside jiff) is compiled for the Windows target but never run.

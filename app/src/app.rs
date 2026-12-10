@@ -60,6 +60,7 @@ pub struct FocusClockApp {
     save_error_logged: bool,
     themes: ThemeCatalog,
     next_theme_poll: Instant,
+    online: crate::online::Online,
 
     timers: TimerSet,
     stopwatch: Stopwatch,
@@ -163,6 +164,10 @@ impl FocusClockApp {
             notice = Some(notice.map_or(msg.clone(), |n| format!("{n} {msg}")));
         }
 
+        let online = crate::online::Online::start(
+            startup.config.stars.online.enabled,
+            startup.store.as_ref().map(ConfigStore::dir),
+        );
         let mut dashboard = Dashboard::new(startup.config, theme, notice);
         dashboard.set_themes(startup.themes.to_vec(), startup.themes.notices().to_vec());
         let mut app = Self {
@@ -173,6 +178,7 @@ impl FocusClockApp {
             save_error_logged: false,
             themes: startup.themes,
             next_theme_poll: Instant::now() + THEME_POLL,
+            online,
             timers,
             stopwatch,
             focus,
@@ -514,6 +520,10 @@ impl eframe::App for FocusClockApp {
 
         self.advance_engines();
         self.poll_themes(&ctx);
+        if let Some(b) = self.online.poll() {
+            self.dashboard.set_online_bodies(b);
+            ctx.request_repaint();
+        }
         let clock = self.engine.snapshot();
         let (now, mono) = (clock.utc, self.engine.source().monotonic());
         let timer_views = self.timers.views(now);
