@@ -1,0 +1,19 @@
+[package]
+name = "focus-ui"
+description = "Focus Clock user interface: CHRONOS dashboard, panels, widgets, settings overlay. Emits UiActions; owns no I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+egui = { workspace = true, features = ["default_fonts"] }
+focus-core.workspace = true
+focus-ascii.workspace = true
+focus-config.workspace = true
+focus-renderer.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

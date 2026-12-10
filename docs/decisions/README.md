@@ -1,0 +1,40 @@
+# Architectural Decision Records
+
+An ADR records a decision with long-term consequences: *why* it was made, what else was considered, and what it costs.
+Write one whenever you change the graphics architecture, threading model, persistence format, crate boundaries, a
+core dependency, or any item CLAUDE.md lists as requiring justification. ADRs are immutable once accepted: to change a
+decision, write a new ADR that **supersedes** the old one and update the old one's status line only.
+
+File name: `NNNN-short-kebab-title.md` (zero-padded sequence number).
+
+## Template
+
+```markdown
+# ADR-NNNN: Title
+
+* **Status:** Proposed | Accepted | Superseded by ADR-XXXX | Deprecated
+* **Date:** YYYY-MM-DD
+* **Deciders:** who
+
+## Context
+What forces are at play? What problem needs a decision?
+
+## Decision
+What we will do, stated concretely.
+
+## Alternatives
+Each realistic alternative and why it was not chosen.
+
+## Consequences
+Positive and negative results, follow-up work, what becomes harder.
+```
+
+## Index
+
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-hybrid-egui-wgpu-rendering.md) | Hybrid egui/eframe + custom wgpu/WGSL rendering | Accepted |
+| [0002](0002-time-model-and-injectable-clock.md) | Time model: wall clock vs monotonic, injectable `TimeSource` | Accepted |
+| [0003](0003-config-format-and-persistence.md) | TOML configuration with atomic writes and corruption recovery | Accepted |
+| [0004](0004-ascii-engine-as-separate-crate.md) | ASCII engine as a separate UI-free crate | Accepted |
+| [0005](0005-use-jiff-for-time-zones.md) | Use `jiff` (not chrono/chrono-tz) for time zones and calendar maths, contained in `focus-core` | Accepted (implemented) |

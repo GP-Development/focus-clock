@@ -1,0 +1,525 @@
+//! The `config.toml` schema, defaults, lenient parsing and validation.
+//!
+//! Design (ADR-0003): every struct has defaults so partial files load; sections that fail to
+//! deserialise degrade to their defaults individually (one typo does not discard the rest);
+//! numeric fields are clamped after parsing. Callers only ever see valid values.
+
+use serde::{Deserialize, Serialize};
+
+use crate::theme::DEFAULT_THEME_ID;
+
+/// The schema version this build writes and fully understands.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// 12- or 24-hour clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HourFormat {
+    /// 12-hour with AM/PM.
+    H12,
+    /// 24-hour.
+    #[default]
+    H24,
+}
+
+/// Rendering/animation budget presets (see `docs/PERFORMANCE.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PerformanceProfile {
+    /// ~15 FPS, reduced effects.
+    Ambient,
+    /// 60 FPS.
+    Standard,
+    /// 120 FPS where the display supports it.
+    HighRefresh,
+    /// Adapts to interaction and measured frame time.
+    #[default]
+    Dynamic,
+}
+
+impl PerformanceProfile {
+    /// All profiles in cycling order.
+    pub const ALL: [Self; 4] = [
+        Self::Ambient,
+        Self::Standard,
+        Self::HighRefresh,
+        Self::Dynamic,
+    ];
+
+    /// The next profile in [`ALL`](Self::ALL), wrapping around.
+    #[must_use]
+    pub fn next(self) -> Self {
+        let i = Self::ALL.iter().position(|p| *p == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+
+    /// Upper-case label for the UI.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ambient => "AMBIENT",
+            Self::Standard => "STANDARD",
+            Self::HighRefresh => "HIGH REFRESH",
+            Self::Dynamic => "DYNAMIC",
+        }
+    }
+}
+
+/// Window/display behaviour.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplayConfig {
+    /// Start in borderless fullscreen.
+    pub fullscreen: bool,
+    /// Seconds of pointer inactivity before the cursor hides in fullscreen; `0` = never. Range 0–60.
+    pub hide_cursor_after_secs: f64,
+}
+
+impl Default for DisplayConfig {
+    fn default() -> Self {
+        Self {
+            fullscreen: true,
+            hide_cursor_after_secs: 3.0,
+        }
+    }
+}
+
+/// Clock presentation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClockConfig {
+    /// 12/24-hour display.
+    pub hour_format: HourFormat,
+    /// Show seconds.
+    pub show_seconds: bool,
+    /// Show milliseconds (forces continuous repainting).
+    pub show_millis: bool,
+}
+
+impl Default for ClockConfig {
+    fn default() -> Self {
+        Self {
+            hour_format: HourFormat::H24,
+            show_seconds: true,
+            show_millis: false,
+        }
+    }
+}
+
+/// Performance settings.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PerformanceConfig {
+    /// Active profile.
+    pub profile: PerformanceProfile,
+}
+
+/// GPU/visual effect intensities. All `0.0..=1.0` except `animation_speed` (`0.0..=4.0`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EffectsConfig {
+    /// Master switch for the GPU background pass.
+    pub background: bool,
+    /// Starfield layer intensity.
+    pub starfield: f64,
+    /// Technical grid intensity.
+    pub grid: f64,
+    /// Haze (nebula) intensity.
+    pub haze: f64,
+    /// Scanline overlay intensity.
+    pub scanlines: f64,
+    /// Vignette intensity.
+    pub vignette: f64,
+    /// Subtle brightness flicker intensity.
+    pub flicker: f64,
+    /// Animation speed multiplier.
+    pub animation_speed: f64,
+}
+
+impl Default for EffectsConfig {
+    fn default() -> Self {
+        Self {
+            background: true,
+            starfield: 0.8,
+            grid: 0.6,
+            haze: 0.5,
+            scanlines: 0.35,
+            vignette: 0.6,
+            flicker: 0.10,
+            animation_speed: 1.0,
+        }
+    }
+}
+
+/// Which dashboard panels are visible.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelsConfig {
+    /// ASCII artwork panel.
+    pub ascii: bool,
+    /// Telemetry panel.
+    pub telemetry: bool,
+    /// Key-hint bar.
+    pub hints: bool,
+}
+
+impl Default for PanelsConfig {
+    fn default() -> Self {
+        Self {
+            ascii: true,
+            telemetry: true,
+            hints: true,
+        }
+    }
+}
+
+/// The whole `config.toml`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    /// Schema version of the file.
+    pub schema_version: u32,
+    /// Theme id.
+    pub theme: String,
+    /// Display section.
+    pub display: DisplayConfig,
+    /// Clock section.
+    pub clock: ClockConfig,
+    /// Performance section.
+    pub performance: PerformanceConfig,
+    /// Effects section.
+    pub effects: EffectsConfig,
+    /// Panels section.
+    pub panels: PanelsConfig,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            theme: DEFAULT_THEME_ID.to_owned(),
+            display: DisplayConfig::default(),
+            clock: ClockConfig::default(),
+            performance: PerformanceConfig::default(),
+            effects: EffectsConfig::default(),
+            panels: PanelsConfig::default(),
+        }
+    }
+}
+
+/// A value that was repaired while loading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Correction {
+    /// Dotted field path, e.g. `effects.grid`.
+    pub field: String,
+    /// What was wrong and what was done.
+    pub note: String,
+}
+
+/// Top-level keys this build understands (others are ignored, for forward compatibility).
+const KNOWN_KEYS: [&str; 7] = [
+    "schema_version",
+    "theme",
+    "display",
+    "clock",
+    "performance",
+    "effects",
+    "panels",
+];
+
+/// Maximum accepted theme id length.
+const MAX_THEME_ID_LEN: usize = 64;
+
+impl AppConfig {
+    /// Leniently parses a config document, then validates it.
+    ///
+    /// Only invalid TOML *syntax* is an error. Sections with wrong types/values fall back to their defaults
+    /// and are reported in the returned corrections.
+    ///
+    /// # Errors
+    /// Returns the parser's message if `s` is not syntactically valid TOML.
+    pub fn from_toml_str(s: &str) -> Result<(Self, Vec<Correction>), String> {
+        let table: toml::Table = s.parse().map_err(|e: toml::de::Error| e.to_string())?;
+        let mut corrections = Vec::new();
+        let mut cfg = Self::default();
+
+        for key in table.keys().filter(|k| !KNOWN_KEYS.contains(&k.as_str())) {
+            tracing::debug!("ignoring unknown config key {key:?}");
+        }
+
+        if let Some(v) = table.get("schema_version") {
+            match v.as_integer().and_then(|i| u32::try_from(i).ok()) {
+                Some(n) => cfg.schema_version = n,
+                None => corrections.push(correction(
+                    "schema_version",
+                    "not a valid integer; assuming current",
+                )),
+            }
+        }
+        if let Some(v) = table.get("theme") {
+            match v.as_str() {
+                Some(t) => cfg.theme = t.to_owned(),
+                None => corrections.push(correction("theme", "not a string; using default")),
+            }
+        }
+        cfg.display = section(&table, "display", &mut corrections);
+        cfg.clock = section(&table, "clock", &mut corrections);
+        cfg.performance = section(&table, "performance", &mut corrections);
+        cfg.effects = section(&table, "effects", &mut corrections);
+        cfg.panels = section(&table, "panels", &mut corrections);
+
+        corrections.extend(cfg.validate());
+        Ok((cfg, corrections))
+    }
+
+    /// Serialises to TOML with an explanatory header.
+    ///
+    /// # Errors
+    /// Returns the serialiser's message on failure (not expected for this schema).
+    pub fn to_toml_string(&self) -> Result<String, String> {
+        let body = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
+        Ok(format!(
+            "# Focus Clock configuration. Written by the application; comments are not preserved.\n\
+             # Reference: docs/CONFIGURATION.md\n{body}"
+        ))
+    }
+
+    /// Clamps/normalises every field in place and reports what changed.
+    pub fn validate(&mut self) -> Vec<Correction> {
+        let mut out = Vec::new();
+        let d = Self::default();
+
+        if self.schema_version > SCHEMA_VERSION {
+            tracing::warn!(
+                "config schema_version {} is newer than supported {SCHEMA_VERSION}; loading best-effort",
+                self.schema_version
+            );
+        }
+        if self.theme.is_empty()
+            || self.theme.len() > MAX_THEME_ID_LEN
+            || self.theme.chars().any(char::is_control)
+        {
+            out.push(correction("theme", "invalid theme id; using default"));
+            self.theme = d.theme.clone();
+        }
+
+        clamp(
+            &mut self.display.hide_cursor_after_secs,
+            0.0,
+            60.0,
+            d.display.hide_cursor_after_secs,
+            "display.hide_cursor_after_secs",
+            &mut out,
+        );
+        let e = &mut self.effects;
+        let de = &d.effects;
+        clamp(
+            &mut e.starfield,
+            0.0,
+            1.0,
+            de.starfield,
+            "effects.starfield",
+            &mut out,
+        );
+        clamp(&mut e.grid, 0.0, 1.0, de.grid, "effects.grid", &mut out);
+        clamp(&mut e.haze, 0.0, 1.0, de.haze, "effects.haze", &mut out);
+        clamp(
+            &mut e.scanlines,
+            0.0,
+            1.0,
+            de.scanlines,
+            "effects.scanlines",
+            &mut out,
+        );
+        clamp(
+            &mut e.vignette,
+            0.0,
+            1.0,
+            de.vignette,
+            "effects.vignette",
+            &mut out,
+        );
+        clamp(
+            &mut e.flicker,
+            0.0,
+            1.0,
+            de.flicker,
+            "effects.flicker",
+            &mut out,
+        );
+        clamp(
+            &mut e.animation_speed,
+            0.0,
+            4.0,
+            de.animation_speed,
+            "effects.animation_speed",
+            &mut out,
+        );
+        out
+    }
+}
+
+fn correction(field: &str, note: &str) -> Correction {
+    Correction {
+        field: field.to_owned(),
+        note: note.to_owned(),
+    }
+}
+
+/// Deserialises `table[key]` as `T`, or returns `T::default()` (recording a correction) if it is malformed.
+fn section<T>(table: &toml::Table, key: &str, corrections: &mut Vec<Correction>) -> T
+where
+    T: for<'de> Deserialize<'de> + Default,
+{
+    match table.get(key) {
+        None => T::default(),
+        Some(v) => v.clone().try_into::<T>().unwrap_or_else(|e| {
+            corrections.push(correction(
+                key,
+                &format!(
+                    "invalid section, using defaults ({})",
+                    first_line(&e.to_string())
+                ),
+            ));
+            T::default()
+        }),
+    }
+}
+
+fn first_line(s: &str) -> &str {
+    s.lines().next().unwrap_or("")
+}
+
+fn clamp(v: &mut f64, min: f64, max: f64, default: f64, field: &str, out: &mut Vec<Correction>) {
+    if !v.is_finite() {
+        out.push(correction(
+            field,
+            &format!("not a finite number; reset to {default}"),
+        ));
+        *v = default;
+    } else if *v < min || *v > max {
+        let was = *v;
+        *v = v.clamp(min, max);
+        out.push(correction(
+            field,
+            &format!("{was} out of range {min}..={max}; clamped to {}", *v),
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_valid_and_round_trip() {
+        let mut d = AppConfig::default();
+        assert!(d.validate().is_empty());
+        let text = d.to_toml_string().unwrap();
+        let (back, corr) = AppConfig::from_toml_str(&text).unwrap();
+        assert_eq!(back, d);
+        assert!(corr.is_empty(), "{corr:?}");
+    }
+
+    #[test]
+    fn saved_floats_are_human_readable() {
+        let text = AppConfig::default().to_toml_string().unwrap();
+        assert!(text.contains("starfield = 0.8\n"), "{text}");
+    }
+
+    #[test]
+    fn empty_file_gives_defaults() {
+        let (cfg, corr) = AppConfig::from_toml_str("").unwrap();
+        assert_eq!(cfg, AppConfig::default());
+        assert!(corr.is_empty());
+    }
+
+    #[test]
+    fn partial_file_fills_in_defaults() {
+        let (cfg, _) = AppConfig::from_toml_str("[clock]\nhour_format = \"h12\"\n").unwrap();
+        assert_eq!(cfg.clock.hour_format, HourFormat::H12);
+        assert!(cfg.clock.show_seconds);
+        assert_eq!(cfg.effects, EffectsConfig::default());
+    }
+
+    #[test]
+    fn out_of_range_values_are_clamped() {
+        let (cfg, corr) = AppConfig::from_toml_str(
+            "[effects]\ngrid = 7.5\nstarfield = -2.0\nanimation_speed = 99.0\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.effects.grid, 1.0);
+        assert_eq!(cfg.effects.starfield, 0.0);
+        assert_eq!(cfg.effects.animation_speed, 4.0);
+        assert_eq!(corr.len(), 3);
+    }
+
+    #[test]
+    fn nan_and_infinity_reset_to_default() {
+        let (cfg, corr) =
+            AppConfig::from_toml_str("[effects]\nhaze = nan\nflicker = inf\n").unwrap();
+        assert_eq!(cfg.effects.haze, EffectsConfig::default().haze);
+        assert_eq!(cfg.effects.flicker, EffectsConfig::default().flicker);
+        assert_eq!(corr.len(), 2);
+    }
+
+    #[test]
+    fn one_bad_section_does_not_discard_the_others() {
+        let doc = "[performance]\nprofile = \"turbo\"\n\n[clock]\nhour_format = \"h12\"\n";
+        let (cfg, corr) = AppConfig::from_toml_str(doc).unwrap();
+        assert_eq!(cfg.performance.profile, PerformanceProfile::default());
+        assert_eq!(cfg.clock.hour_format, HourFormat::H12);
+        assert_eq!(corr.len(), 1);
+        assert_eq!(corr[0].field, "performance");
+    }
+
+    #[test]
+    fn wrong_type_for_a_section_is_repaired() {
+        let (cfg, corr) = AppConfig::from_toml_str("effects = 5\n").unwrap();
+        assert_eq!(cfg.effects, EffectsConfig::default());
+        assert_eq!(corr.len(), 1);
+    }
+
+    #[test]
+    fn unknown_keys_and_future_versions_load() {
+        let doc = "schema_version = 99\nfuture_feature = true\n[display]\nfullscreen = false\nnew_option = 1\n";
+        let (cfg, _) = AppConfig::from_toml_str(doc).unwrap();
+        assert_eq!(cfg.schema_version, 99);
+        assert!(!cfg.display.fullscreen);
+    }
+
+    #[test]
+    fn invalid_syntax_is_an_error() {
+        assert!(AppConfig::from_toml_str("this is = = not toml [").is_err());
+        assert!(AppConfig::from_toml_str("\u{0}\u{1}garbage").is_err());
+    }
+
+    #[test]
+    fn hostile_theme_ids_are_rejected() {
+        for bad in ["", "a\nb", &"x".repeat(1000)] {
+            let doc = format!("theme = {bad:?}\n");
+            let (cfg, corr) = AppConfig::from_toml_str(&doc).unwrap();
+            assert_eq!(cfg.theme, DEFAULT_THEME_ID);
+            assert_eq!(corr.len(), 1, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn profile_cycle_visits_all_and_wraps() {
+        let mut p = PerformanceProfile::Ambient;
+        let mut seen = vec![p];
+        for _ in 0..3 {
+            p = p.next();
+            seen.push(p);
+        }
+        assert_eq!(seen, PerformanceProfile::ALL);
+        assert_eq!(p.next(), PerformanceProfile::Ambient);
+    }
+
+    #[test]
+    fn enums_use_documented_spellings() {
+        let (cfg, _) =
+            AppConfig::from_toml_str("[performance]\nprofile = \"high_refresh\"\n").unwrap();
+        assert_eq!(cfg.performance.profile, PerformanceProfile::HighRefresh);
+    }
+}

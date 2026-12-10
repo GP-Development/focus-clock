@@ -1,0 +1,60 @@
+# UI / UX
+
+## 1. Design language
+
+An instrument panel in a dark room: restrained, precise, quiet. Information is organised into **bordered panels**
+whose frames are drawn like terminal boxes (`┌─┤ TITLE ├──┐`), with fine grid lines, small-caps technical labels,
+and one dominant focal point — the large seven-segment time.
+
+Principles: (1) the clock is always legible from across the room; (2) nothing animates without purpose; (3) every
+control is reachable by keyboard; (4) no default-looking widgets; (5) security-relevant text (e.g. config recovery notices) uses the warning colour.
+
+## 2. Typography
+
+* **JetBrains Mono** Regular + Bold (SIL OFL 1.1; files + licence in `assets/fonts/`, SHA-256 in
+  [DEPENDENCIES.md](DEPENDENCIES.md)). Used for *all* text: the UI is a terminal-like monospace grid.
+* egui's built-in fallback fonts remain registered *after* JetBrains Mono for glyph coverage (symbols the font lacks).
+* Sizes derive from `unit = screen_height_points / 1080` (clamped 0.85‥2.5) so the layout scales from 720p windows to 4K
+  fullscreen; egui's `pixels_per_point` handles OS DPI scaling underneath.
+
+## 3. Screen layout (Milestone 1) **[IMPL]**
+
+```
+┌───────────────────────────────────────────────────────────────────────────┐
+│ FOCUS CLOCK  ·  CHRONOS            LOCAL Europe/London  UTC+00:00     [⚙]  │ status bar
+├──────────────┬───────────────────────────────────────────┬────────────────┤
+│ ┤ TELEMETRY ├│                                           │┤ ORBIT ├       │
+│ UTC  …       │              14 : 32  :07                 │  ASCII panel   │
+│ WEEK / DOY   │            WEDNESDAY 10 DECEMBER 2026     │  (animated)    │
+│ YEAR  ▓▓░░   │  DAY 60.4% ████████████▍░░░░░░░░░░░░░░    │                │
+│ GPU / FPS    │      00 ──── 06 ──── 12 ──── 18 ──── 24   │ ╔═╗╦ ╦╦═╗…     │
+├──────────────┴───────────────────────────────────────────┴────────────────┤
+│ F11 fullscreen · F1 settings · P profile · A/T panels · Ctrl+Q quit        │ hint bar
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
+* Side panels hide automatically when the window is narrower than ~1000 pt, or when toggled (`A`, `T`).
+* Hint bar is toggled with `H`; in fullscreen it fades after inactivity (**[PLAN]** — M1 keeps it static).
+* The settings overlay is a centred modal-style panel over a dimmed scrim; it never resizes the dashboard.
+
+## 4. Interaction
+
+* **Keyboard:** see [PRODUCT_SPEC.md](PRODUCT_SPEC.md) §5. Shortcuts are ignored while a text field has focus (none in M1).
+* **Focus navigation** in settings uses egui's native Tab order; the focused control has a visible 2 px accent outline.
+* **Mouse:** double-click empty space = toggle fullscreen; gear button = settings; hover shows tooltips on controls.
+* **Cursor** hides after `display.hide_cursor_after_secs` of inactivity while fullscreen and reappears on movement.
+
+## 5. Accessibility
+
+* Contrast: primary `#D5F2D6` on `#080D10` ≈ 16:1; secondary `#66847D` on background ≈ 4.9:1 (AA for normal text);
+  grid colour is decorative only — never carries information alone. Warning `#E8B66B` ≥ 9:1.
+* Effects that reduce legibility (scanlines, flicker, haze) are individually adjustable and can be zeroed; flicker defaults low.
+* No information is conveyed by colour alone (progress bars also show numbers).
+* egui's AccessKit integration is enabled by eframe's default features where available (screen-reader coverage is
+  **[PLAN]** and untested).
+* Reduced motion switch: **[PLAN]** (setting all animation to zero already approximates it).
+
+## 6. Theming hooks
+
+`focus_ui::style::apply(ctx, &Theme)` maps the palette onto egui `Visuals` (flat widgets, 0 corner radius, 1 px grid
+strokes, accent selection). Custom drawing reads colours from a `UiColors` struct derived once per theme change, not from egui visuals.
