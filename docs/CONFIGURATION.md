@@ -42,6 +42,17 @@ vignette = 0.6
 flicker = 0.10
 animation_speed = 1.0             # 0.0..=4.0 (0 freezes all animation: shader, scene, colon pulse)
 
+[post]                            # M6 — post-processing of the whole frame (ADR-0011); off by default
+enabled = false                   # master switch; ignored (off) in the Ambient profile
+bloom = 0.35                      # 0.0..=1.0 glow of bright pixels; 0 skips the bloom passes
+bloom_threshold = 0.55            # 0.0..=1.0 luminance above which pixels glow
+curvature = 0.12                  # 0.0..=1.0 CRT barrel distortion (pointer is not un-warped)
+aberration = 0.15                 # 0.0..=1.0 chromatic aberration towards the edges
+saturation = 1.0                  # 0.0..=2.0
+contrast = 1.0                    # 0.5..=1.5
+brightness = 1.0                  # 0.5..=1.5
+transitions = true                # 0.45 s glitch when switching pages
+
 [panels]
 ascii = true
 telemetry = true

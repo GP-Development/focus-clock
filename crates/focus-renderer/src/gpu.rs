@@ -45,9 +45,21 @@ impl GpuResources {
 /// The pipelines target `render_state.target_format` with 1 sample and no depth buffer, matching eframe's defaults
 /// (`NativeOptions::multisampling = 0`, `depth_buffer = 0`).
 pub fn register(render_state: &RenderState) {
-    let device = &render_state.device;
-    let format = render_state.target_format;
+    install_effects(
+        &render_state.device,
+        render_state.target_format,
+        &mut render_state.renderer.write().callback_resources,
+    );
+    tracing::info!(format = ?render_state.target_format, "focus-renderer pipelines registered");
+}
 
+/// Builds the background/overlay pipelines for `format` and stores them in `resources`. Used for eframe's own
+/// renderer and, with post-processing, for the private inner renderer too.
+pub(crate) fn install_effects(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    resources: &mut CallbackResources,
+) {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("focus_background_shader"),
         source: wgpu::ShaderSource::Wgsl(BACKGROUND_WGSL.into()),
@@ -134,17 +146,12 @@ pub fn register(render_state: &RenderState) {
         },
     };
 
-    let resources = GpuResources {
+    let resources_value = GpuResources {
         background: make("focus_background_pass", "fs_background", None),
         overlay: make("focus_overlay_pass", "fs_overlay", Some(premultiplied)),
     };
 
-    render_state
-        .renderer
-        .write()
-        .callback_resources
-        .insert(resources);
-    tracing::info!(?format, "focus-renderer pipelines registered");
+    resources.insert(resources_value);
 }
 
 struct EffectCallback {

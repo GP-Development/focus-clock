@@ -12,12 +12,19 @@
 
 mod gpu;
 mod params;
+mod post;
 
 pub use gpu::{Pass, paint_callback, register};
 pub use params::{EffectColors, EffectParams, UNIFORM_SIZE};
+pub use post::{
+    POST_UNIFORM_SIZE, PostFrame, PostParams, mirror_textures, post_callback, register_post,
+};
 
 /// WGSL source of the background/overlay shader module (embedded from `assets/shaders/background.wgsl`).
 pub const BACKGROUND_WGSL: &str = include_str!("../../../assets/shaders/background.wgsl");
+
+/// WGSL source of the post-processing shader module (embedded from `assets/shaders/post.wgsl`).
+pub const POST_WGSL: &str = include_str!("../../../assets/shaders/post.wgsl");
 
 #[cfg(test)]
 mod shader_tests {
@@ -66,5 +73,33 @@ mod shader_tests {
             })
             .expect("Params struct must exist");
         assert_eq!(span as usize, UNIFORM_SIZE);
+    }
+
+    #[test]
+    fn post_shader_validates_and_matches_the_uniform_size() {
+        let module = naga::front::wgsl::parse_str(POST_WGSL).expect("post.wgsl must parse");
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .expect("post.wgsl must validate");
+        let names: Vec<&str> = module
+            .entry_points
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        for expected in ["vs_fullscreen", "fs_bright", "fs_down", "fs_post"] {
+            assert!(
+                names.contains(&expected),
+                "missing {expected}; have {names:?}"
+            );
+        }
+        let span = module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match (&ty.name, &ty.inner) {
+                (Some(n), naga::TypeInner::Struct { span, .. }) if n == "Post" => Some(*span),
+                _ => None,
+            })
+            .expect("Post struct must exist");
+        assert_eq!(span as usize, POST_UNIFORM_SIZE);
     }
 }

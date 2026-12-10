@@ -42,3 +42,5 @@ Positive and negative results, follow-up work, what becomes harder.
 | [0007](0007-clock-discontinuity-detection.md) | Portable wall-clock jump / resume detection; native power events deferred | Accepted (portable part implemented) |
 | [0008](0008-completion-notifications-and-native-power-events.md) | Timer-completion notifications (attention/sound/toast) and native power events | Accepted (not yet implemented) |
 | [0009](0009-focus-mode.md) | Focus mode: pure Pomodoro state machine, honest outcomes, derived statistics, zen view | Accepted (implemented) |
+| [0010](0010-layout-and-theme-engine.md) | Layout and theme engine: saved band-relative layouts, validated user themes, polling hot reload | Accepted (implemented) |
+| [0011](0011-post-processing.md) | Post-processing: offscreen UI via `App::output_hook`, bloom/CRT/grading composite | Accepted (implemented, Linux-verified only) |

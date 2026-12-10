@@ -7,12 +7,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::CreationContext;
-use egui::{Context, ViewportCommand};
+use egui::epaint::ClippedShape;
+use egui::{Context, FullOutput, Shape, ViewportCommand};
 use focus_config::{AppConfig, AppState, ConfigStore, HourFormat, Theme, ThemeCatalog, TomlStore};
 use focus_core::{
     ClockEngine, ClockWatch, ClockZone, FocusEngine, FocusSettings, FocusStats, JumpKind, Outcome,
     Stopwatch, SystemTimeSource, Tick, TimeFormat, TimerSet, WorldClock, WorldSpec,
 };
+use focus_renderer::{PostFrame, PostParams};
 use focus_ui::{Dashboard, FrameContext, Page, RenderInfo, UiAction};
 
 use crate::persist;
@@ -22,6 +24,15 @@ use crate::repaint::{self, Ema, Governor, INTERACTIVE_WINDOW_S, PolicyInputs, Re
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 /// How often the themes folder is checked for edits (hot reload). A poll of at most 32 `stat` calls.
 const THEME_POLL: Duration = Duration::from_secs(2);
+/// Length of the page-switch glitch (post-processing, ADR-0011).
+const TRANSITION_S: f64 = 0.45;
+/// Page-switch glitch progress: `0` at the moment of the switch, `1` once [`TRANSITION_S`] has passed (or if there
+/// never was a switch). Total for any input, including a non-finite or future `changed_s`.
+fn transition_progress(now_s: f64, changed_s: f64) -> f64 {
+    let p = (now_s - changed_s) / TRANSITION_S;
+    if p.is_nan() { 1.0 } else { p.clamp(0.0, 1.0) }
+}
+
 /// Everything `main` resolved before the window exists.
 #[derive(Debug)]
 pub struct Startup {
@@ -67,6 +78,15 @@ pub struct FocusClockApp {
     last_interaction_s: f64,
     last_pointer_move_s: f64,
     cursor_hidden: bool,
+
+    /// eframe's wgpu state; used to mirror texture uploads into the post-processing renderer (ADR-0011).
+    render_state: Option<eframe::egui_wgpu::RenderState>,
+    /// `true` when [`focus_renderer::register_post`] succeeded.
+    post_ready: bool,
+    /// Set by `ui()` for the frame being produced; `None` = no post-processing this frame.
+    post_params: Option<PostParams>,
+    last_page: Page,
+    page_changed_s: f64,
 }
 
 impl std::fmt::Debug for FocusClockApp {
@@ -88,9 +108,12 @@ impl FocusClockApp {
             .unwrap_or_else(|| Theme::resolve(&startup.config.theme));
         focus_ui::install(&cc.egui_ctx, &theme);
 
+        let mut post_ready = false;
         let (adapter, backend) = match cc.wgpu_render_state.as_ref() {
             Some(rs) => {
                 focus_renderer::register(rs);
+                // Always built (cheap, one-off) so the toggle can be flipped at run time without losing textures.
+                post_ready = focus_renderer::register_post(rs);
                 let info = rs.adapter.get_info();
                 tracing::info!(adapter = %info.name, backend = ?info.backend, device_type = ?info.device_type, "GPU adapter");
                 (info.name, format!("{:?}", info.backend))
@@ -165,6 +188,11 @@ impl FocusClockApp {
             last_interaction_s: f64::NEG_INFINITY,
             last_pointer_move_s: 0.0,
             cursor_hidden: false,
+            render_state: cc.wgpu_render_state.clone(),
+            post_ready,
+            post_params: None,
+            last_page: Page::Clock,
+            page_changed_s: f64::NEG_INFINITY,
         };
         if !missed.is_empty() || focus_missed {
             app.mark_state_dirty(); // the Elapsed (missed) state must not fire again after another restart
@@ -376,6 +404,43 @@ impl FocusClockApp {
         }
     }
 
+    /// Whether post-processing is requested and possible (configured, GPU path built).
+    fn post_wanted(&self) -> bool {
+        self.post_ready && self.dashboard.config().post.enabled
+    }
+
+    /// The page-switch glitch is still running (needs continuous frames for its ~0.45 s).
+    fn post_transitioning(&self, now_s: f64) -> bool {
+        self.post_wanted()
+            && self.dashboard.config().post.transitions
+            && now_s - self.page_changed_s < TRANSITION_S
+    }
+
+    /// Parameters for this frame, or `None` when the frame is drawn the normal way. The Ambient profile
+    /// (`full_quality == false`) never post-processes: it exists to spend as little GPU time as possible.
+    fn post_params_for(&self, now_s: f64, full_quality: bool) -> Option<PostParams> {
+        if !self.post_wanted() || !full_quality {
+            return None;
+        }
+        let c = &self.dashboard.config().post;
+        let transition = if c.transitions {
+            transition_progress(now_s, self.page_changed_s)
+        } else {
+            1.0
+        };
+        Some(PostParams {
+            time_s: (now_s % 262_144.0) as f32,
+            transition: transition as f32,
+            bloom: c.bloom as f32,
+            bloom_threshold: c.bloom_threshold as f32,
+            curvature: c.curvature as f32,
+            aberration: c.aberration as f32,
+            saturation: c.saturation as f32,
+            contrast: c.contrast as f32,
+            brightness: c.brightness as f32,
+        })
+    }
+
     fn plan_next_repaint(&mut self, ctx: &Context, now_s: f64) -> RepaintPlan {
         let cfg = self.dashboard.config();
         // Running timers/stopwatch show seconds even when the clock itself hides them.
@@ -398,7 +463,7 @@ impl FocusClockApp {
             self.stopwatch.is_running() && self.dashboard.page() == Page::Stopwatch;
         let plan = repaint::plan(&PolicyInputs {
             profile: cfg.performance.profile,
-            animating: self.dashboard.is_animating(),
+            animating: self.dashboard.is_animating() || self.post_transitioning(now_s),
             show_millis: (cfg.clock.show_millis && cfg.clock.show_seconds) || stopwatch_visible,
             interactive: self.dashboard.settings_open()
                 || now_s - self.last_interaction_s < INTERACTIVE_WINDOW_S,
@@ -470,6 +535,10 @@ impl eframe::App for FocusClockApp {
         for action in actions {
             self.apply(action, &ctx, fullscreen);
         }
+        if self.dashboard.page() != self.last_page {
+            self.last_page = self.dashboard.page();
+            self.page_changed_s = now_s;
+        }
 
         self.update_cursor(&ctx, now_s, fullscreen);
         self.flush_config(false);
@@ -477,7 +546,39 @@ impl eframe::App for FocusClockApp {
         for due in [self.save_due, self.state_due].into_iter().flatten() {
             ctx.request_repaint_after(due.saturating_duration_since(Instant::now()));
         }
-        self.last_plan = Some(self.plan_next_repaint(&ctx, now_s));
+        let plan = self.plan_next_repaint(&ctx, now_s);
+        self.post_params = self.post_params_for(now_s, plan.full_quality);
+        self.last_plan = Some(plan);
+    }
+
+    /// Post-processing hook (ADR-0011): runs after egui finished the pass and before eframe paints it.
+    ///
+    /// Texture deltas are mirrored (cloned) into the private renderer every frame. When post-processing is active,
+    /// the frame's shapes are tessellated here and replaced by one full-window callback that renders them offscreen
+    /// and composites the result; eframe's own renderer then only draws that single callback.
+    fn output_hook(&mut self, ctx: &Context, output: &mut FullOutput) {
+        let Some(rs) = &self.render_state else { return };
+        if self.post_ready {
+            focus_renderer::mirror_textures(rs, output.textures_delta.clone());
+        }
+        let Some(params) = self.post_params else {
+            return;
+        };
+        let rect = ctx.viewport_rect();
+        if !(rect.width() > 0.0 && rect.height() > 0.0) {
+            return; // minimised / zero-size: leave the frame as egui produced it
+        }
+        let jobs = ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
+        let frame = PostFrame {
+            jobs,
+            pixels_per_point: output.pixels_per_point,
+            clear: self.dashboard.clear_color(),
+        };
+        output.shapes.push(ClippedShape {
+            clip_rect: rect,
+            shape: Shape::Callback(focus_renderer::post_callback(rect, frame, params)),
+            transform_after_tessellation: egui::emath::TSTransform::IDENTITY,
+        });
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -489,5 +590,30 @@ impl eframe::App for FocusClockApp {
         self.state_due = Some(Instant::now()); // always write the final state on exit
         self.flush_state(true);
         tracing::info!("focus-clock exiting");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transition_runs_from_zero_to_one() {
+        assert_eq!(transition_progress(10.0, 10.0), 0.0);
+        assert!((transition_progress(10.0 + TRANSITION_S / 2.0, 10.0) - 0.5).abs() < 1e-9);
+        assert!(transition_progress(10.0 + TRANSITION_S, 10.0) > 0.999);
+        assert_eq!(transition_progress(1e9, 10.0), 1.0);
+    }
+
+    #[test]
+    fn transition_is_total() {
+        assert_eq!(
+            transition_progress(5.0, f64::NEG_INFINITY),
+            1.0,
+            "no switch yet"
+        );
+        assert_eq!(transition_progress(5.0, 50.0), 0.0, "clock went backwards");
+        assert_eq!(transition_progress(f64::NAN, 1.0), 1.0);
+        assert_eq!(transition_progress(f64::INFINITY, f64::INFINITY), 1.0);
     }
 }

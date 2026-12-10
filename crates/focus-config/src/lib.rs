@@ -24,8 +24,9 @@ pub use color::{ColorError, Rgb, contrast_ratio};
 pub use layout::{GRID, LayoutConfig, LayoutMode, NormRect, PanelId};
 pub use schema::{
     AppConfig, AsciiConfig, ClockConfig, Correction, DisplayConfig, EffectsConfig, FocusConfig,
-    HourFormat, PanelsConfig, PerformanceConfig, PerformanceProfile, RampChoice, SCHEMA_VERSION,
-    TimerPreset, TimersConfig, WorldConfig, WorldZone, clean_text, is_zone_name_shape,
+    HourFormat, PanelsConfig, PerformanceConfig, PerformanceProfile, PostConfig, RampChoice,
+    SCHEMA_VERSION, TimerPreset, TimersConfig, WorldConfig, WorldZone, clean_text,
+    is_zone_name_shape,
 };
 pub use state::{
     AppState, FocusOutcomeKind, FocusPhaseKind, FocusRec, FocusSessionRec, FocusStateKind, LapRec,

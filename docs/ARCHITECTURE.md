@@ -132,7 +132,7 @@ UI thread; never touch egui from another thread except `Context::request_repaint
 | World clock **[IMPL]** | `focus-core::world` on top of `ClockZone::Iana` | `focus-ui::panels::world`; zone list in `config.toml` `[world]` |
 | Clock jump / resume detection **[IMPL]** | `focus-core::watch` | Native Windows power events **[PLAN]** (ADR-0007) |
 | Scenes | `focus-ascii::scenes` (CPU) and `focus-renderer` passes (GPU) | `Scene` selection in config |
-| Post-processing (bloom, CRT) | `focus-renderer` | Offscreen UI target; see [RENDERING.md](RENDERING.md) §7 |
+| Post-processing (bloom, CRT, grading) **[IMPL]** | `focus-renderer::post` + `app` (`output_hook`) | Offscreen UI target; see [RENDERING.md](RENDERING.md) §7, ADR-0011 |
 | Layout engine | `focus-ui::layout` | Replaces the fixed M1 column layout |
 | Astronomy | new `focus-astro` crate (pure math) | Feeds `ClockSnapshot` consumers |
 

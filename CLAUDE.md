@@ -26,7 +26,7 @@ renderer: no workspace deps · core/ascii/config: no GUI/GPU deps · platform: o
 - `focus-ascii` — ASCII grids/ramps/box drawing/orbit scene. Pure and deterministic.
 - `focus-config` — `config.toml` + `state.toml` schemas (plain primitives), themes (palette + typography/borders/spacing/ASCII/animation, contrast floor), `layout` (persisted band-relative rectangles + pure move/resize geometry), `ThemeCatalog` (built-in + validated user themes from `themes/`, polled change detection — ADR-0010), generic `TomlStore<D: Document>` (atomic save, size cap, quarantine). Add a new persisted file by implementing `Document`, not by copying the store. I/O only in `store` and `theme_store`.
 - `focus-platform` — config dir, system time-zone name.
-- `focus-renderer` — WGSL pipelines as `egui_wgpu::CallbackTrait` callbacks (ADR-0001). Uniform = 128 B (8×vec4); size is test-enforced via naga.
+- `focus-renderer` — WGSL pipelines as `egui_wgpu::CallbackTrait` callbacks (ADR-0001). Effect uniform = 128 B (8×vec4), post uniform = 64 B (4×vec4); sizes are test-enforced via naga. `post` module = M6 offscreen UI + bloom/CRT/grading composite (ADR-0011).
 - `focus-ui` — layout (pure: auto + custom), widgets, pages (Clock/Timers/Stopwatch/Focus/World), dashboard (incl. the Clock-page layout editor), settings. No jiff/date-time library, no file I/O; timer/stopwatch/focus changes leave as `UiAction::Timer/Stopwatch/Focus` commands.
 - `app` — window/event loop, repaint governor (`repaint.rs`), CLI, logging, engine driving + `state.toml` restore/save (`persist.rs`).
 
@@ -47,12 +47,11 @@ Linux visual check (no GPU): `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.j
 - Dependency versions only in root `Cargo.toml`. egui/eframe/egui-wgpu/epaint **and wgpu 30** move together.
 - Animation is a function of accumulated time, never frame count. Tests use `ManualTimeSource`.
 - Docs are part of the change: update the relevant `docs/*.md`, and add an ADR (`docs/decisions/`) for architectural decisions.
-- Do not commit/push unless asked. Work branch for the M5 session: `claude/gallant-johnson-vlihxz` (earlier branches are merged or pending). Do not open PRs unless asked.
+- Commit and push to your work branch at your own discretion (the owner's review gate is merging, not committing). Never push to `main` or other branches. Work branch for the M6 session: `claude/hopeful-maxwell-ayb6ej` (earlier branches are merged or pending). Do not open PRs unless asked.
 
 ## F. Current project state
-**M0, M1 (PR #1), the zone-label change (PR #2) and M2/M3 (PR #3) are merged. M4 (Focus mode) was implemented on
-`claude/practical-brown-fha6un`; M5 (Layout & theme engine) is implemented on `claude/gallant-johnson-vlihxz`** (🟡: both verified
-on Linux only; uncommitted until the owner asks — check `git log`/`git status` for what has actually landed).
+**M0–M5 and the release workflow are merged (PRs #1–#6). M6 (Post-processing) is implemented on `claude/hopeful-maxwell-ayb6ej`** (🟡: verified
+on Linux only; committed on the work branch, not merged — check `git log`/`git status` for what has actually landed).
 * Pages: `Tab`/`Shift+Tab` or the status-bar tabs switch Clock / Timers / Stopwatch / **Focus** / World (`focus-ui::Page`).
 * Timers: deadline-based `TimerSet` (≤ 16, repeat, pause/resume, "missed while away"), config presets (`[timers]`), form with
   `parse_duration`; pulsing alert banner on every page until dismissed (Enter/click). Stopwatch: monotonic, laps, ≤ 50-session history.
@@ -75,22 +74,27 @@ on Linux only; uncommitted until the owner asks — check `git log`/`git status`
   (≤ 32 files, ≤ 16 KiB, symlinks never followed, unique ids), polled every 2 s (hot reload), last valid version kept on a
   broken edit. `[ascii] ramp` overrides the theme's ASCII palette. egui key matching ignores an extra Shift: check
   `Shift+key` **before** plain `key` (this fixed a real `Shift+Tab` bug).
+* **Post-processing (M6, ADR-0011):** `[post]` in `config.toml` (+ Settings → POST-PROCESSING), **off by default** and never used in the Ambient
+  profile. `App::output_hook` tessellates the frame's shapes and swaps them for one full-window callback; `focus-renderer::post` renders the UI
+  offscreen with a private `egui_wgpu::Renderer` (texture deltas are cloned into it every frame via `mirror_textures`), then bloom chain →
+  composite (curvature, aberration, bloom, grading, 0.45 s page-switch glitch). No new dependency, one device. Any new paint callback used
+  inside the UI must also be installed into the inner renderer (`install_effects`). Pointer is not un-warped under strong curvature.
 * **Deferred on purpose:** completion sound / OS toast (needs a dependency or `unsafe`), native Windows power/time-change events
   (`windows` crate + `unsafe`), in-app editing of the world-clock list / timer presets / `[focus]` settings; named/per-page layouts, per-theme effect defaults and an in-app theme editor (M5 scope trimmed, ADR-0010). No dependency was added in M4 or M5.
-Next milestone: M6 (Post-processing).
+Next milestone: M7 (Astronomical mode).
 
-## G. Verification status (Linux checks re-run 2026-12-10 after M5)
+## G. Verification status (Linux checks re-run 2026-12-10 after M6)
 | Check | Result |
 |---|---|
 | `cargo fmt --all --check` | pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | pass (no `#[allow]` added) |
-| `cargo test --workspace` | pass — 308 tests (ascii 23, app 23, config 73+16, core 108+5, platform 6, renderer 6, ui 48). Mouse-drag test mutation-checked |
-| `cargo audit` / `cargo deny check` | pass — audit: 351 crates, exit 0, no findings; deny: advisories/bans/licenses/sources ok (only the "unmatched licence allowance" note). Lockfile unchanged by M5 |
-| `cargo build --release -p focus-clock` | **not run after M5** |
+| `cargo test --workspace` | pass — 314 tests (ascii 23, app 25, config 74+16, core 108+5, platform 6, renderer 9, ui 48) |
+| `cargo audit` / `cargo deny check` | **not re-run after M6** (tools not installed in the session container). `Cargo.lock` is unchanged by M6, so the M5 result (audit: 351 crates, no findings; deny ok) still describes the same dependency set — re-run before release |
+| `cargo build --release -p focus-clock` | **not run after M6** |
 | `cargo check --workspace --target x86_64-pc-windows-gnu` | pass, no warnings (type-check of `cfg(windows)` paths only; no link) |
-| Real run (Linux, Xvfb + llvmpipe Vulkan, `--windowed`, xdotool) | **M5 exercised:** theme cycling (CHRONOS/AMBER/ICE), a user theme added while running (hot reload), a broken edit keeping the last valid theme, an all-black theme rejected, a symlink in `themes/` ignored, layout editor with a real mouse drag + keyboard resize, saved `[layout]`/`theme` inspected in `config.toml`. M4 exercised: Focus page, real 1-min phase completing → waiting → Enter starts break, zen view, quit/restore with `state.toml` inspected; seeded multi-day history checked by hand (streak, chart, totals); corrupt entry dropped. Not exercised: `--fullscreen`, mouse clicks on new buttons, paused/long-break restore in a real run |
+| Real run (Linux, Xvfb + llvmpipe Vulkan, `--windowed`, xdotool) | **M6 exercised:** post off vs. on (strong settings), neutral post vs. off (pixel diff = only the ticking digits), real `Tab` page switch with post on; the 0.45 s glitch only inspected with the duration temporarily stretched to 8 s (restored). Shader gains were retuned after seeing aberration smear thin ASCII. **Not exercised:** `--fullscreen`, high-DPI, resize/run-time toggle with post on, any real GPU. M5/M4 runs: see TESTING.md §3 |
 | **Windows 11 (owner-reported, manual, M1 only)** | Owner confirmed: a successful Rust build runs; fullscreen toggle, high-DPI scaling and multi-monitor all work. Toolchain/GPU/scaling/frame times not recorded |
-| **Not verified** | **Everything M2–M5 on Windows** (timers, stopwatch, world, layout editor/themes folder/hot reload on NTFS, focus incl. sleep/resume and local-midnight/DST buckets, `state.toml` on NTFS — TESTING.md §6); MSVC link/release exe; DX12 as active backend; real-GPU frame times; firewall/Procmon no-network check |
+| **Not verified** | **Everything M2–M6 on Windows** (timers, stopwatch, world, layout editor/themes folder/hot reload on NTFS, focus incl. sleep/resume and local-midnight/DST buckets, `state.toml` on NTFS — TESTING.md §6); MSVC link/release exe; DX12 as active backend; real-GPU frame times (incl. the cost of post-processing); firewall/Procmon no-network check |
 
 ## H. Known limitations
 - Time zones use jiff with a **bundled** IANA database (ADR-0005). Tz rule updates arrive only via `cargo update -p jiff-tzdb` — do this before each release. The Windows zone lookup (`GetDynamicTimeZoneInformation` inside jiff) is compiled for the Windows target but never run.
@@ -102,14 +106,16 @@ Next milestone: M6 (Post-processing).
 - The world-clock list, timer presets and `[focus]` settings are edited in `config.toml` only (no in-app editor yet).
 - A focus phase that ends while the PC sleeps or the app is closed is recorded as *missed* and not counted, even if the user worked until the lid closed (ADR-0009, same trade-off as timers). Focus completion is visual only. `state.toml` has no periodic autosave: it is written ≥ 500 ms after a change and on exit (a crash loses at most the last change; running timers/stopwatch recover from stored deadlines/elapsed).
 
+- Post-processing (M6): off by default; with strong `curvature` the pointer is not un-warped; costs an extra full-frame render + a duplicate font atlas on the GPU; frame cost on real hardware unmeasured.
+
 ## I. Next tasks
-1. Review/commit/merge M4 and M5 (check `git log`/`git status`; nothing is committed unless the owner asked). Then Windows follow-up (owner):
-   TESTING.md §5–6 incl. the M2–**M5** items (themes folder + hot reload on NTFS, layout editor on high-DPI/multi-monitor, sleep/resume with a
+1. Review/merge M6 (owner's gate; check `git log`/`git status`). Then Windows follow-up (owner):
+   TESTING.md §5–6 incl. the M2–**M6** items (post-processing: high-DPI, resize, run-time toggle, frame cost) (themes folder + hot reload on NTFS, layout editor on high-DPI/multi-monitor, sleep/resume with a
    running timer *and* focus phase, restart recovery, local-midnight/DST buckets), and confirm MSVC + DX12.
 2. Implement ADR-0008 option A: `ViewportCommand::RequestUserAttention` when a timer elapses or a focus phase ends while the window is unfocused (no dependency, no unsafe). Sound/toast and native power events are deferred by decision.
 3. In-app editor for the world-clock list, timer presets and `[focus]` settings (validation already exists in `focus-config`).
 4. M5 leftovers (additive, see ADR-0010): named/per-page layouts, per-theme effect defaults, in-app theme editing.
-5. M6 Post-processing (`docs/DEVELOPMENT_ROADMAP.md`): plan first (new ADR; may need a custom egui-wgpu pass driver).
+5. M6 leftovers (additive): per-theme grading defaults, HDR offscreen target, measure real-GPU cost, un-warp pointer under curvature. Then M7 (`docs/DEVELOPMENT_ROADMAP.md`): plan first, new ADR.
 
 ## I2. Releases
 Tags trigger `.github/workflows/release.yml` (Windows build → GitHub Releases). **Never tag by default**; only when the owner asks. Follow `docs/BUILD_AND_RELEASE.md` §8.

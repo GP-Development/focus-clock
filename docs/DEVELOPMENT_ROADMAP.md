@@ -1,7 +1,7 @@
 # Development Roadmap
 
 Legend: ✅ done & verified · 🟡 partly done / verification limited · ⬜ not started.
-Current milestone: **M5 done on Linux** (🟡: Windows unverified; toast/audio and native power events deferred). Next: M6.
+Current milestone: **M6 done on Linux** (🟡: Windows/real-GPU unverified; toast/audio and native power events deferred). Next: M7.
 
 ## M0 — Bootstrap ✅
 
@@ -83,9 +83,20 @@ Decisions: [ADR-0010](decisions/0010-layout-and-theme-engine.md). Verified on Li
 | Named / multiple saved layouts, per-page layouts, per-theme effect defaults, in-app theme editor | ⬜ deferred | additive; see ADR-0010 |
 | Windows verification (high-DPI drag, `%APPDATA%\FocusClock\themes`, mtime granularity on NTFS) | ⬜ | TESTING.md §6 |
 
-## M6 — Post-processing ⬜
+## M6 — Post-processing 🟡
 
-Offscreen UI target, bloom, CRT curvature/distortion, colour grading, transitions (new ADR; may require a custom egui-wgpu pass driver).
+Decisions: [ADR-0011](decisions/0011-post-processing.md). Verified on Linux only (unit tests + software-Vulkan runs).
+
+| Item | Status | Notes |
+|---|---|---|
+| Offscreen UI target | ✅ | `App::output_hook` + private `egui_wgpu::Renderer` inside a paint callback; no second egui context, no second device |
+| Bloom (threshold + 3-level dual-filter chain) | ✅ | skipped entirely when `bloom = 0` |
+| CRT curvature + chromatic aberration | ✅ | pointer not un-warped (documented limit) |
+| Colour grading (saturation/contrast/brightness) | ✅ | |
+| Page transitions (tear + dip, 0.45 s) | ✅ | seen with the duration stretched to 8 s; the real 0.45 s was not captured (screenshot latency) |
+| `[post]` config + Settings section | ✅ | opt-in, clamped, off in Ambient |
+| Real-GPU frame cost / DX12 / Windows | ⬜ | TESTING.md §6 |
+| Per-theme grading defaults, HDR offscreen target, particles | ⬜ deferred | additive |
 
 ## M7 — Astronomical mode ⬜
 
