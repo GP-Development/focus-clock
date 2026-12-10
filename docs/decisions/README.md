@@ -40,3 +40,4 @@ Positive and negative results, follow-up work, what becomes harder.
 | [0005](0005-use-jiff-for-time-zones.md) | Use `jiff` (not chrono/chrono-tz) for time zones and calendar maths, contained in `focus-core` | Accepted (implemented) |
 | [0006](0006-timers-stopwatch-and-state-persistence.md) | Deadline-based timers, monotonic stopwatch, `state.toml` via generic `TomlStore` | Accepted (implemented) |
 | [0007](0007-clock-discontinuity-detection.md) | Portable wall-clock jump / resume detection; native power events deferred | Accepted (portable part implemented) |
+| [0008](0008-completion-notifications-and-native-power-events.md) | Timer-completion notifications (attention/sound/toast) and native power events | Accepted (not yet implemented) |

@@ -75,6 +75,14 @@ device directly. A plugin system requires a dedicated threat-model update and AD
 | `cargo audit` / `cargo deny check` (2026-12-10, after removing iana-time-zone, 351 packages; tools freshly installed with `cargo install --locked`) | audit: exit 0, no vulnerabilities, no warnings. deny: advisories ok, bans ok, licenses ok, sources ok (one cosmetic "unmatched license allowance" note for `LicenseRef-UFL-1.0`, not an error) |
 | Runtime check (M1) | App ran under Xvfb with software Vulkan; no network sockets are opened by the code (no network crates). Not yet checked with a Windows firewall/Procmon |
 
+### ADR-0008 (notifications / power events) — security steps taken (decision only, no code)
+
+| Step | Result |
+|---|---|
+| Threat review of sound, toast and native power-event options **before** writing code | Recorded in ADR-0008. Order of preference by attack surface: taskbar attention (none) < bundled sound (supply chain, audio driver) < toast / native power events (FFI `unsafe`, foreign-thread callbacks) |
+| Dependency cost measured, not guessed | Probe project outside the repo: `rodio` with playback adds ~115 crates incl. `cpal` and `windows 0.62`; repo `Cargo.toml`/`Cargo.lock` untouched. Numbers come from `cargo tree` on the Windows target, not from running anything on Windows |
+| Unverifiable on this platform | Taskbar flash, audio output and power events cannot be observed on Linux; none is claimed verified |
+
 ### M2 / M3 (timers, stopwatch, world clock) — security steps taken
 
 | Step | Result |

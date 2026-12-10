@@ -88,7 +88,7 @@ Next milestone: M4 (Focus mode).
 ## I. Next tasks
 1. Review/merge the M2/M3 PR. Then Windows follow-up (owner): run TESTING.md §5–6 incl. the new M2/M3 items (sleep/resume with a
    running timer, clock set back/forward, restart recovery, `%APPDATA%\FocusClock\state.toml`), and confirm MSVC + DX12.
-2. Decide (ADR + threat review) on a completion sound / OS toast and on native Windows power events (`windows` crate ⇒ `unsafe` in `focus-platform`).
+2. Implement ADR-0008 option A: `ViewportCommand::RequestUserAttention` when a timer elapses while the window is unfocused (no dependency, no unsafe). Sound/toast and native power events are deferred by decision.
 3. In-app editor for the world-clock list and timer presets (validation already exists in `focus-config`).
 4. M4 Focus mode (`docs/DEVELOPMENT_ROADMAP.md`): plan first; reuse `TimerSet`/`TomlStore`; anything persisted needs validation, caps and clamping.
 
