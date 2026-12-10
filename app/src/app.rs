@@ -10,8 +10,8 @@ use eframe::CreationContext;
 use egui::{Context, ViewportCommand};
 use focus_config::{AppConfig, AppState, ConfigStore, HourFormat, Theme, TomlStore};
 use focus_core::{
-    ClockEngine, ClockWatch, ClockZone, JumpKind, Stopwatch, SystemTimeSource, Tick, TimeFormat,
-    TimerSet, WorldClock, WorldSpec,
+    ClockEngine, ClockWatch, ClockZone, FocusEngine, FocusSettings, FocusStats, JumpKind, Outcome,
+    Stopwatch, SystemTimeSource, Tick, TimeFormat, TimerSet, WorldClock, WorldSpec,
 };
 use focus_ui::{Dashboard, FrameContext, Page, RenderInfo, UiAction};
 
@@ -45,6 +45,7 @@ pub struct FocusClockApp {
 
     timers: TimerSet,
     stopwatch: Stopwatch,
+    focus: FocusEngine,
     watch: ClockWatch,
     world: WorldClock,
     state_store: Option<TomlStore<AppState>>,
@@ -95,12 +96,19 @@ impl FocusClockApp {
         // Restart recovery (ADR-0006): rebuild timers/stopwatch from state.toml. Timers that elapsed while the app
         // was closed come back as Elapsed (marked "missed"); the alert banner shows them until dismissed.
         let (now, mono) = (engine.source().now_utc(), engine.source().monotonic());
-        let (timers, stopwatch, missed) = persist::restore(&startup.state, mono, now);
+        let focus_cfg = persist::focus_settings(&startup.config.focus);
+        let restored = persist::restore(&startup.state, mono, now, &focus_cfg);
+        let (timers, stopwatch, focus) = (restored.timers, restored.stopwatch, restored.focus);
+        let missed = restored.timer_events;
         if !missed.is_empty() {
             tracing::info!(
                 count = missed.len(),
                 "timers elapsed while the app was closed"
             );
+        }
+        let focus_missed = !restored.focus_events.is_empty();
+        if focus_missed {
+            tracing::info!("a focus phase ended while the app was closed (recorded as missed)");
         }
 
         let specs: Vec<WorldSpec> = startup
@@ -129,6 +137,7 @@ impl FocusClockApp {
             save_error_logged: false,
             timers,
             stopwatch,
+            focus,
             watch: ClockWatch::new(),
             world,
             state_store: startup.state_store,
@@ -143,10 +152,18 @@ impl FocusClockApp {
             last_pointer_move_s: 0.0,
             cursor_hidden: false,
         };
-        if !missed.is_empty() {
+        if !missed.is_empty() || focus_missed {
             app.mark_state_dirty(); // the Elapsed (missed) state must not fire again after another restart
         }
+        if focus_missed {
+            app.dashboard
+                .flash("A FOCUS PHASE ENDED WHILE AWAY (RECORDED AS MISSED, NOT COUNTED)");
+        }
         app
+    }
+
+    fn focus_settings(&self) -> FocusSettings {
+        persist::focus_settings(&self.dashboard.config().focus)
     }
 
     fn render_info(&self, plan: Option<&RepaintPlan>) -> RenderInfo {
@@ -198,6 +215,13 @@ impl FocusClockApp {
                     Err(e) => self.dashboard.flash(e.to_string().to_uppercase()),
                 }
             }
+            UiAction::Focus(cmd) => {
+                let cfg = self.focus_settings();
+                self.focus.tick(now, &cfg); // act on up-to-date state, as for timers
+                if self.focus.apply(cmd, now, &cfg) {
+                    self.mark_state_dirty();
+                }
+            }
             UiAction::Stopwatch(cmd) => {
                 self.stopwatch.apply(cmd, mono, now);
                 self.mark_state_dirty();
@@ -233,7 +257,7 @@ impl FocusClockApp {
             self.engine.source().now_utc(),
             self.engine.source().monotonic(),
         );
-        let state = persist::to_state(&self.timers, &self.stopwatch, mono, now);
+        let state = persist::to_state(&self.timers, &self.stopwatch, &self.focus, mono, now);
         match store.save(&state) {
             Ok(()) => tracing::debug!("state saved"),
             Err(e) => {
@@ -253,6 +277,7 @@ impl FocusClockApp {
         );
         if let Some(jump) = self.watch.observe(now, mono) {
             self.timers.on_clock_jump(&jump);
+            self.focus.on_clock_jump(&jump);
             let secs = jump.magnitude.as_secs();
             tracing::warn!(kind = ?jump.kind, seconds = secs, "wall clock discontinuity");
             self.dashboard.flash(format!(
@@ -270,6 +295,15 @@ impl FocusClockApp {
         }
         for e in self.timers.tick(now) {
             tracing::info!(timer = %e.name, missed = e.missed, restarted = e.restarted, "timer elapsed");
+            self.mark_state_dirty();
+        }
+        let focus_cfg = self.focus_settings();
+        for e in self.focus.tick(now, &focus_cfg) {
+            tracing::info!(phase = ?e.phase, outcome = ?e.outcome, next = ?e.next, "focus phase ended");
+            if e.outcome == Outcome::Missed {
+                self.dashboard
+                    .flash("A FOCUS PHASE ENDED WHILE AWAY (RECORDED AS MISSED, NOT COUNTED)");
+            }
             self.mark_state_dirty();
         }
     }
@@ -315,7 +349,8 @@ impl FocusClockApp {
     fn plan_next_repaint(&mut self, ctx: &Context, now_s: f64) -> RepaintPlan {
         let cfg = self.dashboard.config();
         // Running timers/stopwatch show seconds even when the clock itself hides them.
-        let busy = self.timers.any_running() || self.stopwatch.is_running();
+        let busy =
+            self.timers.any_running() || self.stopwatch.is_running() || self.focus.is_running();
         let tick = if cfg.clock.show_seconds || busy {
             Tick::Second
         } else {
@@ -324,6 +359,9 @@ impl FocusClockApp {
         let mut until_next_tick = self.engine.time_until_next_tick(tick);
         if let Some(w) = self.timers.next_wakeup(self.engine.source().now_utc()) {
             // Wake exactly when the next timer is due (deadlines are not aligned to clock seconds).
+            until_next_tick = until_next_tick.min(w + Duration::from_millis(2));
+        }
+        if let Some(w) = self.focus.next_wakeup(self.engine.source().now_utc()) {
             until_next_tick = until_next_tick.min(w + Duration::from_millis(2));
         }
         let stopwatch_visible =
@@ -376,6 +414,14 @@ impl eframe::App for FocusClockApp {
         } else {
             Vec::new()
         };
+        let focus_cfg = self.focus_settings();
+        let focus_view = self.focus.view(now, &focus_cfg);
+        // The history walk only happens while the numbers are on screen.
+        let focus_stats = if self.dashboard.page() == Page::Focus {
+            self.focus.stats(now, self.engine.zone(), &focus_cfg)
+        } else {
+            FocusStats::default()
+        };
         let info = self.render_info(self.last_plan.as_ref());
         let actions = self.dashboard.show(
             ui,
@@ -386,6 +432,8 @@ impl eframe::App for FocusClockApp {
                 timers: &timer_views,
                 stopwatch: &stopwatch_view,
                 world: &world_rows,
+                focus: &focus_view,
+                focus_stats: &focus_stats,
             },
         );
         for action in actions {

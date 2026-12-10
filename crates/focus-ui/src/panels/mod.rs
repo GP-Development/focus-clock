@@ -2,6 +2,7 @@
 
 pub mod ascii;
 pub mod clock;
+pub mod focus;
 pub mod settings;
 pub mod status;
 pub mod stopwatch;

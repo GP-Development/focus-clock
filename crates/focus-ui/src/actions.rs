@@ -13,6 +13,8 @@ pub enum UiAction {
     Timer(focus_core::TimerCommand),
     /// Change the stopwatch.
     Stopwatch(focus_core::StopwatchCommand),
+    /// Change focus mode (the shell executes it against the focus engine).
+    Focus(focus_core::FocusCommand),
     /// Quit the application.
     Quit,
 }

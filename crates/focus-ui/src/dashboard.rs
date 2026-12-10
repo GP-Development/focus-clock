@@ -3,7 +3,10 @@
 use egui::{Context, Id, Key, LayerId, Modifiers, Order, Rect, Sense, Ui};
 use focus_ascii::OrbitScene;
 use focus_config::{AppConfig, Theme};
-use focus_core::{ClockSnapshot, StopwatchView, TimerCommand, TimerStatus, TimerView, WorldRow};
+use focus_core::{
+    ClockSnapshot, FocusCommand, FocusPhase, FocusStats, FocusStatus, FocusView, StopwatchView,
+    TimerCommand, TimerStatus, TimerView, WorldRow,
+};
 use focus_renderer::{EffectColors, EffectParams, Pass, paint_callback};
 
 use crate::actions::{RenderInfo, UiAction};
@@ -11,6 +14,7 @@ use crate::fmt;
 use crate::layout::{self, Layout};
 use crate::page::Page;
 use crate::panels::clock::{self, ClockView};
+use crate::panels::focus::{self as focus_panel, FocusPanelView};
 use crate::panels::settings::{self, SettingsView};
 use crate::panels::status::{self, StatusView};
 use crate::panels::stopwatch::{self as sw_panel, StopwatchPanelView};
@@ -34,6 +38,10 @@ pub struct FrameContext<'a> {
     pub stopwatch: &'a StopwatchView,
     /// World-clock rows (only filled while [`Dashboard::page`] is [`Page::World`]).
     pub world: &'a [WorldRow],
+    /// Focus-mode engine state for this frame.
+    pub focus: &'a FocusView,
+    /// Focus statistics (only filled while [`Dashboard::page`] is [`Page::Focus`]; default otherwise).
+    pub focus_stats: &'a FocusStats,
 }
 
 /// How long a transient message stays on screen.
@@ -66,6 +74,7 @@ pub struct Dashboard {
     pending_flash: Option<String>,
     flash: Option<(String, f64)>,
     alerting: bool,
+    zen: bool,
 }
 
 impl Dashboard {
@@ -89,6 +98,7 @@ impl Dashboard {
             pending_flash: None,
             flash: None,
             alerting: false,
+            zen: false,
         }
     }
 
@@ -96,6 +106,12 @@ impl Dashboard {
     #[must_use]
     pub fn page(&self) -> Page {
         self.page
+    }
+
+    /// Whether the distraction-free focus view is showing.
+    #[must_use]
+    pub fn zen(&self) -> bool {
+        self.zen && self.page == Page::Focus
     }
 
     /// Shows `message` briefly at the bottom of the screen (used by the shell to report refused commands and
@@ -147,18 +163,21 @@ impl Dashboard {
     pub fn show(&mut self, ui: &mut Ui, fc: &FrameContext<'_>) -> Vec<UiAction> {
         let ctx = ui.ctx().clone();
         let screen = ui.max_rect();
-        let layout = layout::compute(
-            screen,
-            self.config.panels.telemetry,
-            self.config.panels.ascii,
-            self.config.panels.hints,
-        );
+        let zen = self.zen();
+        let layout = if zen {
+            // Distraction-free: no side columns, no key hints (the status bar is simply not painted).
+            layout::compute(screen, false, false, false)
+        } else {
+            layout::compute(
+                screen,
+                self.config.panels.telemetry,
+                self.config.panels.ascii,
+                self.config.panels.hints,
+            )
+        };
         self.sync_style(&ctx, layout.unit);
         self.advance_animation(&ctx);
-        self.alerting = fc
-            .timers
-            .iter()
-            .any(|t| matches!(t.status, TimerStatus::Elapsed { .. }));
+        self.alerting = timers_alerting(fc) || fc.focus.status == FocusStatus::Waiting;
         let now = ctx.input(|i| i.time);
         if let Some(msg) = self.pending_flash.take() {
             self.flash = Some((msg, now + FLASH_SECS));
@@ -262,6 +281,8 @@ impl Dashboard {
                 });
             } else if self.settings_open {
                 self.settings_open = false;
+            } else if self.zen() {
+                self.zen = false;
             } else if fc.fullscreen {
                 actions.push(UiAction::SetFullscreen(false));
             }
@@ -285,13 +306,19 @@ impl Dashboard {
         }
         if press(Modifiers::NONE, Key::Tab) {
             self.page = self.page.next();
+            self.zen = false;
         }
         if press(Modifiers::SHIFT, Key::Tab) {
             self.page = self.page.prev();
+            self.zen = false;
         }
-        // Enter dismisses elapsed-timer alerts from any page.
-        if self.alerting && press(Modifiers::NONE, Key::Enter) {
-            actions.push(UiAction::Timer(TimerCommand::AcknowledgeAll));
+        // Enter dismisses elapsed-timer alerts from any page; otherwise it starts a waiting focus phase.
+        if press(Modifiers::NONE, Key::Enter) {
+            if timers_alerting(fc) {
+                actions.push(UiAction::Timer(TimerCommand::AcknowledgeAll));
+            } else if fc.focus.status == FocusStatus::Waiting {
+                actions.push(UiAction::Focus(FocusCommand::Toggle));
+            }
         }
         match self.page {
             Page::Timers => {
@@ -304,6 +331,13 @@ impl Dashboard {
                 actions.extend(acts);
             }
             Page::Stopwatch => actions.extend(sw_panel::handle_keys(ctx)),
+            Page::Focus => {
+                let out = focus_panel::handle_keys(ctx);
+                actions.extend(out.actions);
+                if out.toggle_zen {
+                    self.zen = !self.zen;
+                }
+            }
             Page::Clock | Page::World => {}
         }
         if press(Modifiers::NONE, Key::S) {
@@ -385,23 +419,26 @@ impl Dashboard {
         let animating = self.is_animating();
         let zone_text = format!("{} · {}", fc.clock.zone_label, fc.clock.offset_label);
 
-        let clicked = status::draw_status(
-            ui,
-            l.status,
-            &StatusView {
-                theme_name: &self.theme.name,
-                zone_text: &zone_text,
-                settings_open: self.settings_open,
-                page: self.page,
-                colors: &c,
-                unit: u,
-            },
-        );
-        if let Some(page) = clicked.page {
-            self.page = page;
-        }
-        if clicked.settings {
-            self.settings_open = !self.settings_open;
+        let zen = self.zen();
+        if !zen {
+            let clicked = status::draw_status(
+                ui,
+                l.status,
+                &StatusView {
+                    theme_name: &self.theme.name,
+                    zone_text: &zone_text,
+                    settings_open: self.settings_open,
+                    page: self.page,
+                    colors: &c,
+                    unit: u,
+                },
+            );
+            if let Some(page) = clicked.page {
+                self.page = page;
+            }
+            if clicked.settings {
+                self.settings_open = !self.settings_open;
+            }
         }
         if let Some(h) = l.hints {
             status::draw_hints(ui.painter(), h, self.page, &c, u);
@@ -453,6 +490,24 @@ impl Dashboard {
                     },
                 );
                 actions.extend(acts);
+            }
+            Page::Focus => {
+                let out = focus_panel::draw(
+                    ui,
+                    l.center,
+                    &FocusPanelView {
+                        view: fc.focus,
+                        stats: fc.focus_stats,
+                        colors: &c,
+                        unit: u,
+                        pulse,
+                        zen,
+                    },
+                );
+                actions.extend(out.actions);
+                if out.toggle_zen {
+                    self.zen = !self.zen;
+                }
             }
             Page::Stopwatch => {
                 let acts = sw_panel::draw(
@@ -520,24 +575,46 @@ impl Dashboard {
             .iter()
             .filter(|t| matches!(t.status, TimerStatus::Elapsed { .. }))
             .collect();
-        if let Some(first) = elapsed.first() {
-            let pulse = self.pulse(ui.ctx());
+        // One banner at a time: elapsed timers first, then a finished focus phase awaiting the user.
+        let banner: Option<(String, UiAction)> = if let Some(first) = elapsed.first() {
             let missed = matches!(first.status, TimerStatus::Elapsed { missed: true });
             let more = elapsed.len() - 1;
-            let text = format!(
-                "▶ {} {}{}   ·   ENTER OR CLICK TO DISMISS",
-                first.name,
-                if missed {
-                    "ELAPSED WHILE AWAY"
-                } else {
-                    "ELAPSED"
-                },
-                if more > 0 {
-                    format!("  (+{more} MORE)")
-                } else {
-                    String::new()
-                },
-            );
+            Some((
+                format!(
+                    "▶ {} {}{}   ·   ENTER OR CLICK TO DISMISS",
+                    first.name,
+                    if missed {
+                        "ELAPSED WHILE AWAY"
+                    } else {
+                        "ELAPSED"
+                    },
+                    if more > 0 {
+                        format!("  (+{more} MORE)")
+                    } else {
+                        String::new()
+                    },
+                ),
+                UiAction::Timer(TimerCommand::AcknowledgeAll),
+            ))
+        } else if fc.focus.status == FocusStatus::Waiting && self.page != Page::Focus {
+            // (On the focus page itself the headline and sub-line already say this; a banner would cover them.)
+            let done = if fc.focus.next == FocusPhase::Focus {
+                "BREAK OVER"
+            } else {
+                "FOCUS COMPLETE"
+            };
+            Some((
+                format!(
+                    "▶ {done}   ·   ENTER OR CLICK TO START {}",
+                    fc.focus.next.label()
+                ),
+                UiAction::Focus(FocusCommand::Toggle),
+            ))
+        } else {
+            None
+        };
+        if let Some((text, action)) = banner {
+            let pulse = self.pulse(ui.ctx());
             let w = (ui
                 .painter()
                 .layout_no_wrap(text.clone(), bold(16.0 * u), c.primary)
@@ -573,7 +650,7 @@ impl Dashboard {
                 c.primary,
             );
             if click.clicked() {
-                actions.push(UiAction::Timer(TimerCommand::AcknowledgeAll));
+                actions.push(action);
             }
         }
         if let Some((msg, _)) = &self.flash {
@@ -643,6 +720,13 @@ impl Dashboard {
     }
 }
 
+/// Whether any timer has elapsed and awaits dismissal.
+fn timers_alerting(fc: &FrameContext<'_>) -> bool {
+    fc.timers
+        .iter()
+        .any(|t| matches!(t.status, TimerStatus::Elapsed { .. }))
+}
+
 /// One-line summary of active timers and the stopwatch for the clock page, e.g. `TEA 02:31 · SW 00:12.4`.
 /// Shows the three soonest running timers, then paused ones, then the stopwatch if it has a reading.
 fn ticker_text(fc: &FrameContext<'_>) -> Option<String> {
@@ -670,5 +754,35 @@ fn ticker_text(fc: &FrameContext<'_>) -> Option<String> {
     if fc.stopwatch.running || fc.stopwatch.paused {
         parts.push(format!("SW {}", fmt::hms(fc.stopwatch.elapsed)));
     }
+    if let Some(f) = focus_ticker(fc.focus) {
+        parts.insert(0, f);
+    }
     (!parts.is_empty()).then(|| parts.join("  ·  "))
+}
+
+/// Focus-mode part of the clock-page ticker: `FOCUS 18:23 2/4`, `SHORT BREAK 03:10 ‖`, `FOCUS DONE`.
+fn focus_ticker(f: &FocusView) -> Option<String> {
+    match (f.status, f.phase) {
+        (FocusStatus::Running | FocusStatus::Paused, Some(p)) => Some(format!(
+            "{} {}{}{}",
+            p.label(),
+            fmt::countdown(f.remaining),
+            if p == FocusPhase::Focus {
+                format!(" {}/{}", f.cycle_position, f.cycle_len)
+            } else {
+                String::new()
+            },
+            if f.status == FocusStatus::Paused {
+                " ‖"
+            } else {
+                ""
+            },
+        )),
+        (FocusStatus::Waiting, _) => Some(if f.next == FocusPhase::Focus {
+            "BREAK OVER".to_owned()
+        } else {
+            "FOCUS DONE".to_owned()
+        }),
+        _ => None,
+    }
 }

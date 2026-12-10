@@ -180,6 +180,7 @@ pub fn draw_hints(painter: &Painter, rect: Rect, page: Page, colors: &UiColors, 
             "↑↓ SELECT   SPACE START/PAUSE   R RESET   DEL REMOVE   N NEW   1-9 PRESET   "
         }
         Page::Stopwatch => "SPACE START/PAUSE   L LAP   R RESET   ",
+        Page::Focus => "SPACE START/PAUSE   N SKIP   R STOP   Z ZEN VIEW   ",
         Page::World => "",
     };
     let long = format!(

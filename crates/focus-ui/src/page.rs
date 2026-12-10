@@ -10,13 +10,21 @@ pub enum Page {
     Timers,
     /// Stopwatch with laps.
     Stopwatch,
+    /// Focus mode (Pomodoro).
+    Focus,
     /// World clock.
     World,
 }
 
 impl Page {
     /// All pages in tab order.
-    pub const ALL: [Self; 4] = [Self::Clock, Self::Timers, Self::Stopwatch, Self::World];
+    pub const ALL: [Self; 5] = [
+        Self::Clock,
+        Self::Timers,
+        Self::Stopwatch,
+        Self::Focus,
+        Self::World,
+    ];
 
     /// Upper-case tab label.
     #[must_use]
@@ -25,6 +33,7 @@ impl Page {
             Self::Clock => "CLOCK",
             Self::Timers => "TIMERS",
             Self::Stopwatch => "STOPWATCH",
+            Self::Focus => "FOCUS",
             Self::World => "WORLD",
         }
     }
@@ -54,7 +63,7 @@ mod tests {
     fn cycling_visits_every_page_and_wraps_both_ways() {
         let mut p = Page::Clock;
         let mut seen = vec![p];
-        for _ in 0..3 {
+        for _ in 0..Page::ALL.len() - 1 {
             p = p.next();
             seen.push(p);
         }

@@ -30,14 +30,14 @@ local midnight inside a DST gap resolves to the first valid instant after the ga
 
 ### `focus-config`
 
-`AppConfig { schema_version, theme, display, clock, performance, effects, panels }` (see CONFIGURATION.md),
+`AppConfig { schema_version, theme, display, clock, performance, effects, panels, world, timers, focus }` (see CONFIGURATION.md),
 `Theme { id, name, palette: Palette }`, `Palette { background, surface, primary, accent, secondary, grid, warning: Rgb }`,
 `Rgb(u8,u8,u8)` serialised as `"#RRGGBB"`, `PerformanceProfile`, `HourFormat`, `LoadReport`, `Correction`, `ConfigStore`.
 
 ### `focus-ui`
 
-`UiAction { ToggleFullscreen, SetFullscreen(bool), ConfigChanged, Timer(TimerCommand), Stopwatch(StopwatchCommand), Quit }` — the only UI → shell channel (no longer `Copy`).
-`Page { Clock, Timers, Stopwatch, World }` — which page the centre area shows (UI-only state, not persisted).
+`UiAction { ToggleFullscreen, SetFullscreen(bool), ConfigChanged, Timer(TimerCommand), Stopwatch(StopwatchCommand), Focus(FocusCommand), Quit }` — the only UI → shell channel (no longer `Copy`).
+`Page { Clock, Timers, Stopwatch, Focus, World }` — which page the centre area shows (UI-only state, not persisted).
 `RenderInfo { fps, frame_ms, target_fps, adapter, backend }` — shell → UI diagnostics (display only).
 
 ## 2. Event definitions
@@ -45,10 +45,10 @@ local midnight inside a DST gap resolves to the first valid instant after the ga
 | Event | Direction | Status |
 |---|---|---|
 | `UiAction::{ToggleFullscreen, SetFullscreen, ConfigChanged, Quit}` | UI → shell | [IMPL] |
-| `UiAction::Timer(TimerCommand)` / `UiAction::Stopwatch(StopwatchCommand)` | UI → shell → engines | [IMPL] M2 |
+| `UiAction::Timer(TimerCommand)` / `UiAction::Stopwatch(StopwatchCommand)` / `UiAction::Focus(FocusCommand)` | UI → shell → engines | [IMPL] M2 / M4 |
 | `TimerEvent { id, name, missed, restarted }` | `TimerSet::tick` / `restore` → shell (logged; the UI derives the alert from `TimerView.status`) | [IMPL] M2 |
 | `ClockJump { kind: Forward\|Backward, magnitude }` | `ClockWatch::observe` → shell → `TimerSet::on_clock_jump` + transient message | [IMPL] M3 |
-| `FocusPhaseChanged{..}` | engine → shell/UI | [PLAN] M4 |
+| `FocusEvent { phase, outcome, next }` | `FocusEngine::tick` / `restore` → shell (logged; the UI derives alerts from `FocusView.status`) | [IMPL] M4 |
 | `SystemEvent::{Resumed, ClockChanged, DisplayChanged}` | native platform → shell | [PLAN] (portable jump detection is [IMPL]; native events deferred, ADR-0007) |
 
 ## 3. Timers **[IMPL — M2]** (ADR-0006)
@@ -99,15 +99,35 @@ WorldRow { label, zone_name, time, date, offset_label, offset_seconds, delta_sec
 ```
 Day/night is derived from the zone's local hour until astronomy (M7) provides sun altitude.
 
-## 5. Focus sessions **[PLAN — M4]**
+## 5. Focus sessions **[IMPL — M4]** (ADR-0009)
 
 ```text
-enum FocusPhase { Idle, Focus, ShortBreak, LongBreak }
-FocusConfig { focus: 25m, short_break: 5m, long_break: 15m, cycles_before_long: 4, daily_goal_sessions: u32, auto_advance: bool }
-FocusSession { started_utc, ended_utc, phase, completed: bool, interrupted_reason: Option<_> }
+FocusPhase { Focus | ShortBreak | LongBreak }          (being idle is a FocusStatus, not a phase)
+Outcome    { Completed | Skipped | Stopped | Missed }  Missed = deadline passed unwatched (closed / asleep): recorded, never counted
+FocusSettings { focus, short_break, long_break: Duration, cycles_before_long: 2..=12, daily_goal: 0..=24, auto_advance }
+                                                        every accessor clamps; passed to each call, never stored in the engine
+State { Idle | Active{ phase, planned, started, run: Running{deadline} | Paused{remaining} } | Waiting{ next, since } }
+FocusSession { phase, outcome, started_ms, ended_ms, planned_ms, actual_ms }     append-only history, ≤ 1000, oldest first
+FocusCommand { Toggle | Skip | Stop | ClearHistory }
+FocusEngine  apply(cmd, now, &cfg) -> bool · tick(now, &cfg) -> Vec<FocusEvent> · next_wakeup(now)
+             on_clock_jump(&ClockJump) · view(now, &cfg) -> FocusView · stats(now, &ClockZone, &cfg) -> FocusStats
+             record_state() / restore(&FocusRecord, now, &cfg) -> (engine, events)
+FocusView  { status: Idle|Running|Paused|Waiting, phase, next, remaining, planned, fraction, cycle_position, cycle_len }   cheap, per frame
+FocusStats { today_sessions, today_focus, goal, streak_days, week[7], total_sessions, total_focus, recent[8] }            derived, Focus page only
 ```
-Transitions are explicit functions `fn advance(state, event, now) -> (state, Vec<Effect>)` (pure, table-tested); history
-is append-only and statistics (streaks, daily totals) are *derived*, never stored.
+
+* **Transitions:** `Toggle`: idle → focus; running ⇄ paused; waiting → start the pending phase. `Skip`: record
+  `Skipped` (time that ran) and start the next phase (a skipped focus earns no cycle credit; skipping a pending phase
+  starts the one after it). `Stop`: record `Stopped`, go idle, cycle restarts. A phase reaching its deadline while
+  watched is `Completed`; after a focus the next phase is a long break when `cycle_done ≥ cycles_before_long`, else a short
+  one; after a long break the cycle resets. `auto_advance` starts the next phase anchored at the previous deadline;
+  otherwise the engine waits (`Waiting`) and the UI raises an alert.
+* **Missed:** noticed > 5 s after the deadline (or found past it on restore) → `Missed`, idle, cycle reset (ADR-0007: a
+  forward clock jump is indistinguishable from sleep). A backward jump shifts the deadline later (remaining preserved).
+* **Statistics** are recomputed from the history in the display zone: *today* = local calendar day; *streak* = consecutive
+  local days ending today (or yesterday while today is empty) with ≥ 1 completed focus session; focus *time* includes
+  the partial time of skipped/stopped sessions, *sessions* count only completed ones.
+* Entries with < 1 s of actual time are not recorded. Restore sorts the history by end time, then keeps the newest 1000.
 
 ## 6. Persistence files **[PART]**
 
@@ -115,7 +135,7 @@ is append-only and statistics (streaks, daily totals) are *derived*, never store
 |---|---|---|
 | `config.toml` | user preferences | [IMPL] |
 | `themes/*.toml` | user themes | [PLAN] |
-| `state.toml` | timers, stopwatch (+ laps, ≤ 50-entry session history), schema_version; focus history in M4 | [IMPL] M2 |
+| `state.toml` | timers, stopwatch (+ laps, ≤ 50-entry session history), focus engine state + ≤ 1000-entry focus history, schema_version | [IMPL] M2 / M4 |
 | `layouts.toml` | saved layouts | [PLAN] |
 
 All use the atomic-write + corrupt-quarantine mechanism of `TomlStore<D: Document>` (`ConfigStore` is the alias

@@ -38,7 +38,7 @@ Typography: JetBrains Mono (OFL), bundled. See [UI_UX.md](UI_UX.md).
 | 2 | **Countdown timers** | Many concurrent timers, names, presets, pause/resume/reset, completion notification, recurring, persistence & recovery | **[PART]** all of it except audio/OS-toast notification: ≤ 16 timers, names, config presets, pause/resume/reset, repeat (once / n times / forever), visual alert on every page, persistence with "missed while away" recovery. Audio/toast: [PLAN] (needs a dependency or `unsafe`; ADR-0006) |
 | 3 | **Stopwatch** | Start/pause/resume/reset, laps, splits, ms precision, session history | **[IMPL]** M2 — centisecond display, millisecond state, ≤ 200 laps with best/worst, ≤ 50-session history, survives restart |
 | 4 | **World clock** | Configurable cities, IANA zones, UTC offsets, day/night indicator, difference from local | **[PART]** M3 — zones configured in `config.toml` (≤ 12), offsets, difference from local, day shift, day/night strip, DST flag. In-app editing of the list: [PLAN] |
-| 5 | **Focus mode** | Pomodoro intervals, short/long breaks, daily goal, history, statistics, distraction-free presentation | **[PLAN]** M4 |
+| 5 | **Focus mode** | Pomodoro intervals, short/long breaks, daily goal, history, statistics, distraction-free presentation | **[IMPL]** M4 — Focus page; configurable lengths/cycle/goal/auto-advance in `[focus]`; skip/stop; honest outcomes (a phase that ended unwatched is *missed*, never counted); ≤ 1000-entry history in `state.toml`; derived today/7-day/streak/total statistics; zen view. Sound/toast: deferred (ADR-0008); in-app settings editor: [PLAN] |
 | 6 | **ASCII engine** | Static compositions, animated art, procedural visuals, density controls, palettes, box drawing, luminance→char, configurable resolution | **[PART]** ramps, grids, box drawing, progress bars, animated procedural orbit scene, static banner — done. User-selectable palettes/resolution UI: [PLAN] |
 | 7 | **Scene engine** | Multiple environments, animated backgrounds, starfields, grids, particles, astronomical views | **[PART]** one GPU background scene (haze/stars/grid) + one ASCII scene. Scene switching, particles: [PLAN] |
 | 8 | **Theme engine** | Colours, typography, borders, spacing, effects, charsets, animation speeds; arbitrary user palettes | **[PART]** palette schema (arbitrary hex) + built-in CHRONOS loaded from TOML. Typography/border/spacing/charset in theme files: [PLAN] M5 |
@@ -57,17 +57,18 @@ Typography: JetBrains Mono (OFL), bundled. See [UI_UX.md](UI_UX.md).
 7. Performance profiles Ambient / Standard / High refresh / Dynamic; idle ≈ one wake per second when nothing animates.
 8. Config persisted; corrupt config recovered; everything documented.
 
-## 5. Keyboard map (Milestones 1–3)
+## 5. Keyboard map (Milestones 1–4)
 
 | Key | Action |
 |---|---|
 | `F11` / `Alt+Enter` | Toggle fullscreen ↔ window |
 | `F1` / `S` | Toggle settings overlay |
-| `Esc` | Close overlay; otherwise leave fullscreen |
-| `Tab` / `Shift+Tab` | Switch page: Clock → Timers → Stopwatch → World (while the settings overlay is open: navigate its controls) |
+| `Esc` | Close overlay; then leave the focus zen view; otherwise leave fullscreen |
+| `Tab` / `Shift+Tab` | Switch page: Clock → Timers → Stopwatch → Focus → World (while the settings overlay is open: navigate its controls) |
 | Timers page: `↑↓` `Space` `R` `Del` `N` `1`–`9` | Select · start/pause/resume · reset · remove · new timer · start preset |
 | Stopwatch page: `Space` `L` `R` | Start/pause · lap · reset |
-| `Enter` | Dismiss an elapsed-timer alert (any page) |
+| Focus page: `Space` `N` `R` `Z` | Start/pause/resume (or begin the waiting phase) · skip to next phase · stop · distraction-free view |
+| `Enter` | Dismiss an elapsed-timer alert (any page); otherwise start a finished focus phase's successor |
 | `P` | Cycle performance profile |
 | `A` / `T` / `H` | Toggle ASCII panel / telemetry panel / key hints |
 | `F3` | Toggle diagnostics HUD |

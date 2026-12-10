@@ -276,11 +276,11 @@ fn to_signed(d: Duration) -> SignedDuration {
 }
 
 /// `deadline - now`, floored at zero.
-fn until(deadline: Timestamp, now: Timestamp) -> Duration {
+pub(crate) fn until(deadline: Timestamp, now: Timestamp) -> Duration {
     Duration::try_from(deadline.duration_since(now)).unwrap_or(Duration::ZERO)
 }
 
-fn add(ts: Timestamp, d: Duration) -> Timestamp {
+pub(crate) fn add(ts: Timestamp, d: Duration) -> Timestamp {
     ts.checked_add(to_signed(d)).unwrap_or(Timestamp::MAX)
 }
 

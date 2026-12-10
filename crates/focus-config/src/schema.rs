@@ -257,6 +257,48 @@ impl Default for TimersConfig {
     }
 }
 
+/// Longest accepted focus session, minutes (mirrors `focus_core::focus::FOCUS_MINUTES`).
+pub const MAX_FOCUS_MINUTES: u32 = 180;
+/// Longest accepted short break, minutes.
+pub const MAX_SHORT_BREAK_MINUTES: u32 = 60;
+/// Longest accepted long break, minutes.
+pub const MAX_LONG_BREAK_MINUTES: u32 = 120;
+/// Accepted number of focus sessions per cycle.
+pub const CYCLES_RANGE: (u32, u32) = (2, 12);
+/// Largest daily goal (sessions).
+pub const MAX_DAILY_GOAL: u32 = 24;
+
+/// Focus mode (Pomodoro) settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FocusConfig {
+    /// Focus session length in minutes, `1..=180`.
+    pub focus_minutes: u32,
+    /// Short break length in minutes, `1..=60`.
+    pub short_break_minutes: u32,
+    /// Long break length in minutes, `1..=120`.
+    pub long_break_minutes: u32,
+    /// Completed focus sessions before a long break, `2..=12`.
+    pub cycles_before_long: u32,
+    /// Daily goal in completed focus sessions, `0..=24` (`0` = no goal).
+    pub daily_goal: u32,
+    /// Start the next phase automatically instead of waiting for the user.
+    pub auto_advance: bool,
+}
+
+impl Default for FocusConfig {
+    fn default() -> Self {
+        Self {
+            focus_minutes: 25,
+            short_break_minutes: 5,
+            long_break_minutes: 15,
+            cycles_before_long: 4,
+            daily_goal: 4,
+            auto_advance: false,
+        }
+    }
+}
+
 /// The whole `config.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -279,6 +321,8 @@ pub struct AppConfig {
     pub world: WorldConfig,
     /// Timers section.
     pub timers: TimersConfig,
+    /// Focus mode section.
+    pub focus: FocusConfig,
 }
 
 impl Default for AppConfig {
@@ -293,6 +337,7 @@ impl Default for AppConfig {
             panels: PanelsConfig::default(),
             world: WorldConfig::default(),
             timers: TimersConfig::default(),
+            focus: FocusConfig::default(),
         }
     }
 }
@@ -307,7 +352,7 @@ pub struct Correction {
 }
 
 /// Top-level keys this build understands (others are ignored, for forward compatibility).
-const KNOWN_KEYS: [&str; 9] = [
+const KNOWN_KEYS: [&str; 10] = [
     "schema_version",
     "theme",
     "display",
@@ -317,6 +362,7 @@ const KNOWN_KEYS: [&str; 9] = [
     "panels",
     "world",
     "timers",
+    "focus",
 ];
 
 /// Maximum accepted theme id length.
@@ -361,6 +407,7 @@ impl AppConfig {
         cfg.panels = section(&table, "panels", &mut corrections);
         cfg.world = section(&table, "world", &mut corrections);
         cfg.timers = section(&table, "timers", &mut corrections);
+        cfg.focus = section(&table, "focus", &mut corrections);
 
         corrections.extend(cfg.validate());
         Ok((cfg, corrections))
@@ -451,6 +498,7 @@ impl AppConfig {
         );
         validate_world(&mut self.world, &mut out);
         validate_timers(&mut self.timers, &mut out);
+        validate_focus(&mut self.focus, &mut out);
         out
     }
 }
@@ -550,6 +598,51 @@ fn validate_timers(timers: &mut TimersConfig, out: &mut Vec<Correction>) {
         });
     }
     timers.presets = kept;
+}
+
+/// Clamps `value` into `lo..=hi`, recording a correction when it had to move.
+fn clamp_int(value: &mut u32, (lo, hi): (u32, u32), field: &str, out: &mut Vec<Correction>) {
+    let clamped = (*value).clamp(lo, hi);
+    if clamped != *value {
+        out.push(correction(
+            field,
+            &format!("{value} out of range {lo}..={hi}; clamped to {clamped}"),
+        ));
+        *value = clamped;
+    }
+}
+
+fn validate_focus(f: &mut FocusConfig, out: &mut Vec<Correction>) {
+    clamp_int(
+        &mut f.focus_minutes,
+        (1, MAX_FOCUS_MINUTES),
+        "focus.focus_minutes",
+        out,
+    );
+    clamp_int(
+        &mut f.short_break_minutes,
+        (1, MAX_SHORT_BREAK_MINUTES),
+        "focus.short_break_minutes",
+        out,
+    );
+    clamp_int(
+        &mut f.long_break_minutes,
+        (1, MAX_LONG_BREAK_MINUTES),
+        "focus.long_break_minutes",
+        out,
+    );
+    clamp_int(
+        &mut f.cycles_before_long,
+        CYCLES_RANGE,
+        "focus.cycles_before_long",
+        out,
+    );
+    clamp_int(
+        &mut f.daily_goal,
+        (0, MAX_DAILY_GOAL),
+        "focus.daily_goal",
+        out,
+    );
 }
 
 fn correction(field: &str, note: &str) -> Correction {
@@ -825,5 +918,48 @@ zones = [
         ] {
             assert!(!is_zone_name_shape(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn focus_settings_default_and_clamp() {
+        assert_eq!(AppConfig::default().focus.focus_minutes, 25);
+        let (cfg, notes) = AppConfig::from_toml_str(
+            "[focus]\nfocus_minutes = 0\nshort_break_minutes = 4000000000\nlong_break_minutes = 9999\ncycles_before_long = 1\ndaily_goal = 500\nauto_advance = true\n",
+        )
+        .unwrap();
+        let f = &cfg.focus;
+        assert_eq!(
+            (f.focus_minutes, f.short_break_minutes, f.long_break_minutes),
+            (1, MAX_SHORT_BREAK_MINUTES, MAX_LONG_BREAK_MINUTES)
+        );
+        assert_eq!((f.cycles_before_long, f.daily_goal), (2, MAX_DAILY_GOAL));
+        assert!(f.auto_advance);
+        assert!(
+            notes
+                .iter()
+                .filter(|n| n.field.starts_with("focus."))
+                .count()
+                >= 5
+        );
+    }
+
+    #[test]
+    fn negative_or_wrong_typed_focus_values_fall_back_to_defaults() {
+        let (cfg, notes) = AppConfig::from_toml_str("[focus]\nfocus_minutes = -5\n").unwrap();
+        assert_eq!(cfg.focus, FocusConfig::default());
+        assert!(notes.iter().any(|n| n.field == "focus"));
+        let (cfg, _) = AppConfig::from_toml_str("focus = \"nope\"\n").unwrap();
+        assert_eq!(cfg.focus, FocusConfig::default());
+    }
+
+    #[test]
+    fn focus_section_round_trips() {
+        let mut cfg = AppConfig::default();
+        cfg.focus.focus_minutes = 50;
+        cfg.focus.auto_advance = true;
+        let text = cfg.to_toml_string().unwrap();
+        let (back, notes) = AppConfig::from_toml_str(&text).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(back, cfg);
     }
 }

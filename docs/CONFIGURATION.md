@@ -64,6 +64,14 @@ presets = [
   { name = "TEA",         seconds = 180 },
   { name = "EGG",         seconds = 600 },
 ]
+
+[focus]                           # M4 — Pomodoro (ADR-0009); changes apply from the next phase
+focus_minutes = 25                # 1..=180
+short_break_minutes = 5           # 1..=60
+long_break_minutes = 15           # 1..=120
+cycles_before_long = 4            # 2..=12 completed focus sessions before a long break
+daily_goal = 4                    # 0..=24 completed sessions per day (0 = no goal)
+auto_advance = false              # true: the next phase starts by itself; false: wait for Space/Enter
 ```
 
 ### Validation rules (`AppConfig::validate`)
@@ -72,6 +80,8 @@ presets = [
 * `schema_version` newer than supported → loaded best-effort, warning logged, file is **not** rewritten until the user changes a setting.
 * `world.zones[].zone`: 1–64 bytes of `A-Z a-z 0-9 / _ + -`, no empty/`.`/`..` path segment; otherwise the entry is dropped.
   A well-formed name that is not in the bundled tz database is skipped at start-up and listed in the settings notice.
+* `focus.*`: integers outside the documented ranges are clamped (a `Correction` is logged); a negative or non-integer
+  value is a type error that resets the whole `[focus]` section to its defaults. Not-a-table `focus = …` is ignored.
 * `world.zones[].label`, `timers.presets[].name`: control characters removed, trimmed, ≤ 24 / 32 characters (empty → derived
   from the zone / `TIMER`). Lists longer than 12 are truncated. `timers.presets[].seconds`: `0` drops the entry, values above
   359 999 (99:59:59) are clamped; a negative number is a type error that resets the whole `[timers]` section.
@@ -156,6 +166,30 @@ saved_ms = 1796878070275     # Unix ms when written (to account for time away wh
 laps = [{ split_ms = 1000, total_ms = 1000 }]
 history = [{ ended_ms = 1796878000000, total_ms = 65000, laps = 3 }]
 ```
+
+```toml
+[focus]                      # M4 — engine state (ADR-0009); history is derived into statistics, never stored as counters
+state = "running"            # "idle" | "running" | "paused" | "waiting"
+phase = "short_break"        # active phase, or (waiting) the phase awaiting a start: "focus" | "short_break" | "long_break"
+planned_ms = 300000
+started_ms = 1796878000000
+deadline_ms = 1796878300000  # running
+# remaining_ms = 120000      # paused
+# since_ms = 1796878300000   # waiting
+cycle_done = 1               # focus sessions completed in the current cycle (0..=12)
+
+[[focus.history]]            # oldest first on write; sorted by end time on load
+phase = "focus"
+outcome = "completed"        # "completed" | "skipped" | "stopped" | "missed"
+started_ms = 1796876800000
+ended_ms = 1796878300000
+planned_ms = 1500000
+actual_ms = 1500000
+```
+
+Focus limits (enforced on load, then again by the engine): ≤ 1000 history entries (newest kept, sorted by end time),
+phase lengths ≤ 180 min, `actual ≤ planned`, `ended ≥ started`, cycle counter ≤ 12; a bad history entry is dropped and
+the rest kept; a bad engine header resets only the engine (to idle). Worst case the file stays ≈ 190 KB < 256 KiB cap.
 
 Limits (enforced on load): ≤ 16 timers (unique ids), duration 1 s..=99:59:59, names ≤ 32 chars without control characters,
 ≤ 200 laps, ≤ 50 history entries; each timer/lap/session entry is parsed on its own, so one bad entry is dropped and the rest kept.
