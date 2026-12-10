@@ -75,7 +75,7 @@ Next milestone: M5 (Layout & theme engine).
 | `cargo fmt --all --check` | pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | pass (no `#[allow]` added) |
 | `cargo test --workspace` | pass — 257 tests (ascii 23, app 23, config 41+16, core 108+5, platform 6, renderer 6, ui 29). New ordering tests mutation-checked |
-| `cargo audit` / `cargo deny check` | **not run after M4** (tools were being installed when this was written). `Cargo.toml`/`Cargo.lock` are unchanged by M4, so the M2/M3 results (clean) should still hold — re-run to confirm |
+| `cargo audit` / `cargo deny check` | pass — audit: 351 crates, exit 0, no findings; deny: advisories/bans/licenses/sources ok (only the "unmatched licence allowance" note). Lockfile unchanged by M4 |
 | `cargo build --release -p focus-clock` | **not run after M4** |
 | `cargo check --workspace --target x86_64-pc-windows-gnu` | pass, no warnings (type-check of `cfg(windows)` paths only; no link) |
 | Real run (Linux, Xvfb + llvmpipe Vulkan, `--windowed`, xdotool) | M4 exercised: Focus page, real 1-min phase completing → waiting → Enter starts break, zen view, quit/restore with `state.toml` inspected; seeded multi-day history checked by hand (streak, chart, totals); corrupt entry dropped. Not exercised: `--fullscreen`, mouse clicks on new buttons, paused/long-break restore in a real run |
