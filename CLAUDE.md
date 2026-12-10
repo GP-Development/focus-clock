@@ -93,6 +93,8 @@ Next milestone: none planned (M8 would need a plan + ADR).
 
 * **Stars page (M8, ADR-0013/0014):** page `STARS` (7th tab). Keys `1`–`6` scale ladder (Sky, Solar, Stars, Galaxy, Group, Cosmos), drag look/orbit, wheel zoom, arrows pan, `[` `]` time rate, `Space` pause, `0` live, `,` `.` ∓1 day, `/` search, `B V G O D` overlays, click = info card with provenance. `[stars]` config; `[stars.online] enabled=false` + cargo feature `online` for JPL comets (read at start-up). Data licence: HYG is CC BY-SA 4.0 (`assets/cosmos/NOTICE.md`, owner decision). **Online layer never run against the live server.** Deferred: exoplanet hosts, moon-phase shading, planet textures.
 
+**Release v1.0.0 (owner-requested 2026-12-10):** workspace version bumped to 1.0.0 on the work branch; the tag `v1.0.0` is created only after that commit is merged to `main` (BUILD_AND_RELEASE.md §8).
+
 ## G. Verification status (Linux checks re-run 2026-12-10 after M8)
 | Check | Result |
 |---|---|

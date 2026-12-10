@@ -178,6 +178,15 @@ device directly. A plugin system requires a dedicated threat-model update and AD
 | Licences | HYG v4.1 is CC BY-SA 4.0 (share-alike on the derived data file), d3-celestial BSD-3; notice in `assets/cosmos/NOTICE.md`. Flagged to the owner |
 | Not verified | **The online layer has never run against the real JPL server** (host unreachable from the build sandbox; the query URL/response shape come from the public API documentation). Windows, real GPU, high-DPI untested |
 
+### 2026-12-10 — Release preparation for v1.0.0
+
+| Step | Detail |
+|---|---|
+| Change | Only `[workspace.package] version` `0.1.0 → 1.0.0` (+ the ten workspace entries in `Cargo.lock`); no code, dependency or feature change |
+| Checks run (Linux) | `cargo fmt --check`, `clippy --all-targets --locked -D warnings`, `cargo test --workspace --locked` (424 pass), `cargo audit` (379 crates, no findings), `cargo deny check` (advisories/bans/licenses/sources ok) |
+| Release path | Tag `v1.0.0` on `main` triggers `release.yml`; build job is read-only, only the separate publish job has write permission. Executable is unsigned; SHA-256 sums published |
+| Not verified | Windows MSVC build, GPU, and the workflow itself (first real run) |
+
 ## 7. Reporting
 
 Private project: report issues directly to the maintainer. If published, add a `SECURITY` contact here.

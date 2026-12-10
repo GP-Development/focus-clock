@@ -744,18 +744,18 @@ dependencies = [
 
 [[package]]
 name = "focus-ascii"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "glam",
 ]
 
 [[package]]
 name = "focus-astro"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "focus-clock"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "eframe",
  "egui",
@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "focus-config"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "tempfile",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "focus-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "focus-astro",
  "jiff",
@@ -791,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "focus-cosmos"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "glam",
  "vsop87",
@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "focus-online"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "focus-config",
  "focus-cosmos",
@@ -812,14 +812,14 @@ dependencies = [
 
 [[package]]
 name = "focus-platform"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "tracing",
 ]
 
 [[package]]
 name = "focus-renderer"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "egui",
  "egui-wgpu",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "focus-ui"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "egui",
  "focus-ascii",
