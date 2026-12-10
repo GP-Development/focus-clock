@@ -1,8 +1,8 @@
 //! The CHRONOS dashboard: composes the background pass, panels, settings overlay and input handling.
 
 use egui::{Context, Id, Key, LayerId, Modifiers, Order, Rect, Sense, Ui};
-use focus_ascii::OrbitScene;
-use focus_config::{AppConfig, Theme};
+use focus_ascii::{OrbitScene, Ramp};
+use focus_config::{AppConfig, LayoutMode, NormRect, PanelId, RampId, Theme};
 use focus_core::{
     ClockSnapshot, FocusCommand, FocusPhase, FocusStats, FocusStatus, FocusView, StopwatchView,
     TimerCommand, TimerStatus, TimerView, WorldRow,
@@ -55,12 +55,45 @@ const ANIM_TIME_WRAP_S: f64 = 262_144.0;
 /// Longest single time step added to animation time (protects against jumps after sleep/stall).
 const MAX_ANIM_STEP_S: f64 = 0.25;
 
+/// State of the Clock-page layout editor (M5): which panel is selected and an in-progress mouse drag.
+#[derive(Debug, Clone, Copy)]
+struct LayoutEdit {
+    selected: PanelId,
+    drag: Option<DragState>,
+}
+
+/// A mouse drag in progress. The pointer movement is accumulated *unsnapped* and applied to the rectangle the
+/// panel had when the drag began, so slow drags (less than one grid step per frame) still move the panel.
+#[derive(Debug, Clone, Copy)]
+struct DragState {
+    id: PanelId,
+    start: NormRect,
+    resize: bool,
+    acc: egui::Vec2,
+}
+
+fn ramp_for(id: RampId) -> Ramp {
+    match id {
+        RampId::Standard => Ramp::standard(),
+        RampId::Fine => Ramp::fine(),
+        RampId::Blocks => Ramp::blocks(),
+        RampId::Dots => Ramp::dots(),
+    }
+}
+
 /// The dashboard state: configuration copy, theme, overlay flags and animation clock.
 #[derive(Debug)]
 pub struct Dashboard {
     config: AppConfig,
     theme: Theme,
+    /// Every available theme (built-in + user), supplied by the shell; the UI itself does no file I/O.
+    themes: Vec<Theme>,
+    theme_notices: Vec<String>,
+    /// The `config.theme` id the active [`Self::theme`] was resolved for (re-resolved when it changes).
+    resolved_for: String,
     colors: UiColors,
+    layout_edit: Option<LayoutEdit>,
+    scene_ramp: RampId,
     settings_open: bool,
     show_diagnostics: bool,
     notice: Option<String>,
@@ -81,11 +114,17 @@ impl Dashboard {
     /// Creates the dashboard from a (validated) config and the resolved theme.
     #[must_use]
     pub fn new(config: AppConfig, theme: Theme, notice: Option<String>) -> Self {
-        let colors = UiColors::from_palette(&theme.palette);
-        Self {
+        let colors = UiColors::from_theme(&theme);
+        let resolved_for = config.theme.clone();
+        let mut dash = Self {
             config,
+            themes: vec![theme.clone()],
             theme,
+            theme_notices: Vec::new(),
+            resolved_for,
             colors,
+            layout_edit: None,
+            scene_ramp: RampId::Standard,
             settings_open: false,
             show_diagnostics: false,
             notice,
@@ -99,7 +138,77 @@ impl Dashboard {
             flash: None,
             alerting: false,
             zen: false,
+        };
+        dash.sync_scene_ramp();
+        dash
+    }
+
+    /// Supplies the available themes (built-ins plus user themes) and any problems found while loading them.
+    /// The active theme is re-resolved from `config.theme`; if that id is not (or no longer) available the display
+    /// falls back to CHRONOS **without** changing the saved choice, so a theme file that comes back is used again.
+    pub fn set_themes(&mut self, themes: Vec<Theme>, notices: Vec<String>) {
+        if !themes.is_empty() {
+            self.themes = themes;
         }
+        self.theme_notices = notices;
+        self.resolved_for.clear();
+    }
+
+    /// Re-resolves the active theme when the configured id changed or the theme list was replaced.
+    fn sync_theme(&mut self) {
+        if self.resolved_for == self.config.theme {
+            return;
+        }
+        let found = self
+            .themes
+            .iter()
+            .find(|t| t.id == self.config.theme)
+            .cloned()
+            .unwrap_or_else(|| {
+                tracing::warn!(
+                    "theme {:?} is not available; showing CHRONOS",
+                    self.config.theme
+                );
+                Theme::chronos()
+            });
+        self.resolved_for.clone_from(&self.config.theme);
+        if found != self.theme {
+            self.colors = UiColors::from_theme(&found);
+            self.theme = found;
+            self.styled_unit = 0.0; // force the egui style to be rebuilt
+        }
+        self.sync_scene_ramp();
+    }
+
+    fn sync_scene_ramp(&mut self) {
+        let ramp = self.config.ascii.ramp.resolve(self.theme.ascii.ramp);
+        if ramp != self.scene_ramp {
+            self.scene = OrbitScene::with_ramp(ramp_for(ramp));
+            self.scene_ramp = ramp;
+        }
+    }
+
+    /// Animation speed actually applied: the user's setting times the theme's multiplier. A user speed of 0
+    /// (reduced motion) stays 0 whatever the theme says.
+    fn anim_speed(&self) -> f64 {
+        self.config.effects.animation_speed * self.theme.animation.speed
+    }
+
+    fn layout_options(&self, zen: bool) -> layout::Options {
+        let p = &self.config.panels;
+        layout::Options {
+            telemetry: p.telemetry && !zen,
+            ascii: p.ascii && !zen,
+            hints: (p.hints || self.layout_edit.is_some()) && !zen,
+            scale: self.theme.typography.scale as f32,
+            density: self.theme.spacing.density as f32,
+        }
+    }
+
+    /// Whether the Clock-page layout editor is active.
+    #[must_use]
+    pub fn editing_layout(&self) -> bool {
+        self.layout_edit.is_some()
     }
 
     /// The page currently shown.
@@ -164,17 +273,20 @@ impl Dashboard {
         let ctx = ui.ctx().clone();
         let screen = ui.max_rect();
         let zen = self.zen();
-        let layout = if zen {
-            // Distraction-free: no side columns, no key hints (the status bar is simply not painted).
-            layout::compute(screen, false, false, false)
-        } else {
-            layout::compute(
-                screen,
-                self.config.panels.telemetry,
-                self.config.panels.ascii,
-                self.config.panels.hints,
-            )
-        };
+        self.sync_theme();
+        if self.page != Page::Clock || zen {
+            self.layout_edit = None; // the editor only exists on the Clock page
+        }
+        // Distraction-free (zen): no side columns, no key hints (the status bar is simply not painted).
+        let opts = self.layout_options(zen);
+        // The saved layout applies to the Clock page only; the other pages always use the responsive layout so they
+        // stay usable whatever the user arranged.
+        let layout =
+            if self.page == Page::Clock && !zen && self.config.layout.mode == LayoutMode::Custom {
+                layout::compute_custom(screen, &opts, &self.config.layout)
+            } else {
+                layout::compute_with(screen, &opts)
+            };
         self.sync_style(&ctx, layout.unit);
         self.advance_animation(&ctx);
         self.alerting = timers_alerting(fc) || fc.focus.status == FocusStatus::Waiting;
@@ -188,7 +300,7 @@ impl Dashboard {
 
         let mut actions = Vec::new();
         let before = self.config.clone();
-        self.handle_keys(&ctx, fc, &mut actions);
+        self.handle_keys(&ctx, fc, &layout, &mut actions);
 
         self.paint_background(ui, screen, fc);
 
@@ -201,6 +313,7 @@ impl Dashboard {
         }
 
         self.paint_panels(ui, &layout, fc, &mut actions);
+        self.paint_layout_editor(ui, &layout);
         self.paint_alert_and_flash(ui, &layout, fc, &mut actions);
 
         if self.settings_open {
@@ -209,6 +322,9 @@ impl Dashboard {
                 unit: layout.unit,
                 fullscreen: fc.fullscreen,
                 notice: self.notice.as_deref(),
+                theme_notices: &self.theme_notices,
+                themes: &self.themes,
+                layout_custom: self.config.layout.mode == LayoutMode::Custom,
                 max_height: screen.height() * 0.9,
             };
             let outcome = settings::show(&ctx, &mut self.config, &view);
@@ -217,6 +333,13 @@ impl Dashboard {
             }
             if let Some(fs) = outcome.set_fullscreen {
                 actions.push(UiAction::SetFullscreen(fs));
+            }
+            if outcome.edit_layout && self.page == Page::Clock && !zen {
+                self.settings_open = false;
+                self.layout_edit = Some(LayoutEdit {
+                    selected: PanelId::Clock,
+                    drag: None,
+                });
             }
         }
 
@@ -247,8 +370,7 @@ impl Dashboard {
             .last_input_time
             .map_or(0.0, |last| (now - last).clamp(0.0, MAX_ANIM_STEP_S));
         self.last_input_time = Some(now);
-        self.anim_time =
-            (self.anim_time + dt * self.config.effects.animation_speed) % ANIM_TIME_WRAP_S;
+        self.anim_time = (self.anim_time + dt * self.anim_speed()) % ANIM_TIME_WRAP_S;
     }
 
     /// Whether keystrokes belong to a text field (or a settings widget) rather than to the dashboard shortcuts.
@@ -256,7 +378,13 @@ impl Dashboard {
         ctx.text_edit_focused() || (self.settings_open && ctx.egui_wants_keyboard_input())
     }
 
-    fn handle_keys(&mut self, ctx: &Context, fc: &FrameContext<'_>, actions: &mut Vec<UiAction>) {
+    fn handle_keys(
+        &mut self,
+        ctx: &Context,
+        fc: &FrameContext<'_>,
+        l: &Layout,
+        actions: &mut Vec<UiAction>,
+    ) {
         let press = |mods: Modifiers, key: Key| ctx.input_mut(|i| i.consume_key(mods, key));
         let typing = self.typing(ctx);
         // egui moves keyboard focus onto buttons with Tab/arrow keys. The dashboard is driven by its own shortcuts
@@ -281,6 +409,8 @@ impl Dashboard {
                 });
             } else if self.settings_open {
                 self.settings_open = false;
+            } else if self.layout_edit.is_some() {
+                self.layout_edit = None;
             } else if self.zen() {
                 self.zen = false;
             } else if fc.fullscreen {
@@ -304,12 +434,16 @@ impl Dashboard {
         if typing {
             return;
         }
-        if press(Modifiers::NONE, Key::Tab) {
-            self.page = self.page.next();
-            self.zen = false;
+        if self.layout_edit.is_some() {
+            self.handle_layout_keys(ctx, l);
         }
+        // Shift+Tab first: egui's matching ignores an extra Shift, so plain Tab would swallow it.
         if press(Modifiers::SHIFT, Key::Tab) {
             self.page = self.page.prev();
+            self.zen = false;
+        }
+        if press(Modifiers::NONE, Key::Tab) {
+            self.page = self.page.next();
             self.zen = false;
         }
         // Enter dismisses elapsed-timer alerts from any page; otherwise it starts a waiting focus phase.
@@ -358,6 +492,196 @@ impl Dashboard {
         if press(Modifiers::NONE, Key::H) {
             self.config.panels.hints = !self.config.panels.hints;
         }
+        if press(Modifiers::NONE, Key::C) && !self.themes.is_empty() {
+            let i = self
+                .themes
+                .iter()
+                .position(|t| t.id == self.config.theme)
+                .map_or(0, |i| i + 1);
+            let next = &self.themes[i % self.themes.len()];
+            self.config.theme.clone_from(&next.id);
+            self.pending_flash = Some(format!("THEME: {}", next.name));
+        }
+        if press(Modifiers::NONE, Key::L) && self.page == Page::Clock && !self.zen() {
+            self.layout_edit = match self.layout_edit {
+                Some(_) => None,
+                None => Some(LayoutEdit {
+                    selected: PanelId::Clock,
+                    drag: None,
+                }),
+            };
+        }
+    }
+
+    // ---- layout editor (M5) ------------------------------------------------------------------
+
+    /// The rectangle `id` currently occupies on screen, if it is shown.
+    fn panel_rect(l: &Layout, id: PanelId) -> Option<Rect> {
+        match id {
+            PanelId::Clock => Some(l.center),
+            PanelId::Telemetry => l.left,
+            PanelId::Ascii => l.right,
+        }
+    }
+
+    /// Switches from the automatic layout to the saved one **without a visual jump**: every saved rectangle is set
+    /// to where its panel is right now. Called lazily, on the first actual edit, so merely opening the editor never
+    /// changes the configuration.
+    fn freeze_layout(&mut self, l: &Layout) {
+        if self.config.layout.mode == LayoutMode::Custom {
+            return;
+        }
+        for id in PanelId::ALL {
+            if let Some(r) = Self::panel_rect(l, id) {
+                self.config
+                    .layout
+                    .set_rect(id, layout::normalize(l.band, r));
+            }
+        }
+        self.config.layout.mode = LayoutMode::Custom;
+    }
+
+    /// Keyboard side of the editor: 1/2/3 select, arrows move, Shift+arrows resize, R resets.
+    fn handle_layout_keys(&mut self, ctx: &Context, l: &Layout) {
+        let press = |mods: Modifiers, key: Key| ctx.input_mut(|i| i.consume_key(mods, key));
+        let Some(mut edit) = self.layout_edit else {
+            return;
+        };
+        for (key, id) in [
+            (Key::Num1, PanelId::Clock),
+            (Key::Num2, PanelId::Telemetry),
+            (Key::Num3, PanelId::Ascii),
+        ] {
+            if press(Modifiers::NONE, key) && Self::panel_rect(l, id).is_some() {
+                edit.selected = id;
+            }
+        }
+        self.layout_edit = Some(edit);
+        if press(Modifiers::NONE, Key::R) {
+            self.config.layout.reset();
+            self.pending_flash = Some("LAYOUT RESET".to_owned());
+            return;
+        }
+        let id = edit.selected;
+        if Self::panel_rect(l, id).is_none() {
+            return;
+        }
+        let step = focus_config::GRID;
+        for (key, dx, dy) in [
+            (Key::ArrowLeft, -step, 0.0),
+            (Key::ArrowRight, step, 0.0),
+            (Key::ArrowUp, 0.0, -step),
+            (Key::ArrowDown, 0.0, step),
+        ] {
+            // egui ignores an extra Shift when matching, so the more specific shortcut must be checked first.
+            let resized = press(Modifiers::SHIFT, key);
+            let moved = !resized && press(Modifiers::NONE, key);
+            if moved || resized {
+                self.freeze_layout(l);
+                let r = self.config.layout.rect(id);
+                let r = if resized {
+                    r.resized_by(dx, dy)
+                } else {
+                    r.moved_by(dx, dy)
+                };
+                self.config.layout.set_rect(id, r);
+            }
+        }
+    }
+
+    /// Mouse side of the editor plus the overlay: outlines, labels and resize handles over the Clock page.
+    fn paint_layout_editor(&mut self, ui: &mut Ui, l: &Layout) {
+        let Some(mut edit) = self.layout_edit else {
+            return;
+        };
+        let (c, u) = (self.colors, l.unit);
+        let (bw, bh) = (
+            f64::from(l.band.width()).max(1.0),
+            f64::from(l.band.height()).max(1.0),
+        );
+        for id in PanelId::ALL {
+            let Some(rect) = Self::panel_rect(l, id) else {
+                continue;
+            };
+            let selected = edit.selected == id;
+            let move_resp = ui.interact(
+                rect,
+                Id::unique(("focus_layout_move", id.label())),
+                Sense::click_and_drag(),
+            );
+            let handle = Rect::from_min_size(
+                egui::pos2(rect.max.x - 22.0 * u, rect.max.y - 22.0 * u),
+                egui::vec2(22.0 * u, 22.0 * u),
+            );
+            let size_resp = ui.interact(
+                handle,
+                Id::unique(("focus_layout_resize", id.label())),
+                Sense::drag(),
+            );
+
+            for (resp, resize) in [(&size_resp, true), (&move_resp, false)] {
+                if resp.drag_started() {
+                    edit.selected = id;
+                    self.freeze_layout(l);
+                    edit.drag = Some(DragState {
+                        id,
+                        start: self.config.layout.rect(id),
+                        resize,
+                        acc: egui::Vec2::ZERO,
+                    });
+                } else if resp.clicked() {
+                    edit.selected = id;
+                }
+                if let Some(d) = edit.drag.as_mut()
+                    && resp.dragged()
+                    && d.id == id
+                    && d.resize == resize
+                {
+                    d.acc += resp.drag_delta();
+                    let (dx, dy) = (f64::from(d.acc.x) / bw, f64::from(d.acc.y) / bh);
+                    let r = if d.resize {
+                        d.start.resized_by(dx, dy)
+                    } else {
+                        d.start.moved_by(dx, dy)
+                    };
+                    self.config.layout.set_rect(id, r);
+                }
+                if resp.drag_stopped() {
+                    edit.drag = None;
+                }
+            }
+
+            // Overlay.
+            let painter = ui.painter();
+            let (stroke_c, fill) = if selected {
+                (c.accent, UiColors::fade(c.accent, 0.10))
+            } else {
+                (c.secondary, UiColors::fade(c.secondary, 0.05))
+            };
+            painter.rect_filled(rect, 0.0, fill);
+            painter.rect_stroke(
+                rect,
+                0.0,
+                egui::Stroke::new(if selected { 2.0 } else { 1.0 }, stroke_c),
+                egui::StrokeKind::Inside,
+            );
+            let n = self.config.layout.rect(id);
+            // Bottom-left: the top-left is where the panel draws its own title.
+            painter.text(
+                egui::pos2(rect.min.x + 8.0 * u, rect.max.y - 6.0 * u),
+                egui::Align2::LEFT_BOTTOM,
+                format!(
+                    "{}  {:.0}%×{:.0}%",
+                    id.label(),
+                    n.w.min(1.0) * 100.0,
+                    n.h.min(1.0) * 100.0
+                ),
+                bold(12.0 * u),
+                stroke_c,
+            );
+            painter.rect_filled(handle.shrink(4.0 * u), 0.0, stroke_c);
+        }
+        self.layout_edit = Some(edit);
     }
 
     fn effect_params(&self, rect: Rect, ppp: f32, fc: &FrameContext<'_>) -> EffectParams {
@@ -441,7 +765,11 @@ impl Dashboard {
             }
         }
         if let Some(h) = l.hints {
-            status::draw_hints(ui.painter(), h, self.page, &c, u);
+            if self.layout_edit.is_some() {
+                status::draw_edit_hints(ui.painter(), h, &c, u);
+            } else {
+                status::draw_hints(ui.painter(), h, self.page, &c, u);
+            }
         }
 
         let painter = ui.painter().clone();
@@ -784,5 +1112,354 @@ fn focus_ticker(f: &FocusView) -> Option<String> {
             "FOCUS DONE".to_owned()
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use focus_config::{LayoutMode, NormRect, Theme};
+    use focus_core::{
+        ClockEngine, ClockZone, FocusEngine, FocusSettings, FocusStats, ManualTimeSource,
+        Stopwatch, TimeSource, Timestamp,
+    };
+
+    use super::*;
+
+    /// Runs `frames` frames of the dashboard in a headless egui context and returns every action it produced.
+    fn run(
+        dash: &mut Dashboard,
+        w: f32,
+        h: f32,
+        frames: usize,
+        events: Vec<egui::Event>,
+    ) -> Vec<UiAction> {
+        let mut per_frame = vec![Vec::new(); frames.max(1)];
+        per_frame[0] = events;
+        run_frames(dash, w, h, per_frame)
+    }
+
+    /// Like [`run`] but with explicit events for every frame (one context for the whole sequence).
+    fn run_frames(
+        dash: &mut Dashboard,
+        w: f32,
+        h: f32,
+        per_frame: Vec<Vec<egui::Event>>,
+    ) -> Vec<UiAction> {
+        let source = Arc::new(ManualTimeSource::new(
+            Timestamp::from_second(1_700_000_000).unwrap(),
+        ));
+        let engine = ClockEngine::new(source.clone(), ClockZone::System);
+        let snapshot = engine.snapshot();
+        let focus_engine = FocusEngine::new();
+        let focus_view = focus_engine.view(snapshot.utc, &FocusSettings::default());
+        let stopwatch = Stopwatch::new().view(source.monotonic());
+        let stats = FocusStats::default();
+        let render = RenderInfo::default();
+        let ctx = Context::default();
+        let mut all = Vec::new();
+        for (i, events) in per_frame.into_iter().enumerate() {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
+                time: Some(i as f64 / 60.0),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let fc = FrameContext {
+                    clock: &snapshot,
+                    render: &render,
+                    fullscreen: false,
+                    timers: &[],
+                    stopwatch: &stopwatch,
+                    world: &[],
+                    focus: &focus_view,
+                    focus_stats: &stats,
+                };
+                all.extend(dash.show(ui, &fc));
+            });
+            out.textures_delta.clear(); // headless: nothing uploads textures
+        }
+        all
+    }
+
+    fn key(k: Key, shift: bool) -> Vec<egui::Event> {
+        vec![egui::Event::Key {
+            key: k,
+            physical_key: Some(k),
+            pressed: true,
+            repeat: false,
+            modifiers: if shift {
+                Modifiers::SHIFT
+            } else {
+                Modifiers::NONE
+            },
+        }]
+    }
+
+    fn dash() -> Dashboard {
+        Dashboard::new(AppConfig::default(), Theme::chronos(), None)
+    }
+
+    #[test]
+    fn every_builtin_theme_renders_at_many_sizes_without_panicking() {
+        for theme in Theme::builtins() {
+            let cfg = AppConfig {
+                theme: theme.id.clone(),
+                ..AppConfig::default()
+            };
+            let mut d = Dashboard::new(cfg, theme, None);
+            d.set_themes(Theme::builtins(), Vec::new());
+            for (w, h) in [
+                (640.0, 400.0),
+                (1280.0, 720.0),
+                (1920.0, 1080.0),
+                (3840.0, 2160.0),
+            ] {
+                run(&mut d, w, h, 2, Vec::new());
+            }
+        }
+    }
+
+    #[test]
+    fn custom_layouts_with_extreme_rectangles_render() {
+        let mut d = dash();
+        d.config_mut().layout.mode = LayoutMode::Custom;
+        for r in [
+            NormRect::new(0.0, 0.0, 0.1, 0.15), // the minimum
+            NormRect::new(0.9, 0.85, 0.1, 0.15),
+            NormRect::new(0.0, 0.0, 1.0, 1.0),
+        ] {
+            for id in PanelId::ALL {
+                d.config_mut().layout.set_rect(id, r);
+            }
+            for (w, h) in [(640.0, 400.0), (1920.0, 1080.0)] {
+                run(&mut d, w, h, 2, Vec::new());
+            }
+        }
+    }
+
+    #[test]
+    fn theme_key_cycles_through_the_available_themes_and_wraps() {
+        let mut d = dash();
+        d.set_themes(Theme::builtins(), Vec::new());
+        let ids: Vec<String> = Theme::builtins().into_iter().map(|t| t.id).collect();
+        let mut seen = vec![d.config().theme.clone()];
+        for _ in 0..ids.len() {
+            let actions = run(&mut d, 1280.0, 720.0, 1, key(Key::C, false));
+            assert!(actions.contains(&UiAction::ConfigChanged));
+            seen.push(d.config().theme.clone());
+        }
+        assert_eq!(seen.first(), seen.last(), "wraps around: {seen:?}");
+        assert_eq!(
+            seen.iter().collect::<std::collections::HashSet<_>>().len(),
+            ids.len()
+        );
+    }
+
+    #[test]
+    fn unknown_theme_falls_back_for_display_but_keeps_the_saved_choice() {
+        let cfg = AppConfig {
+            theme: "gone".to_owned(),
+            ..AppConfig::default()
+        };
+        let mut d = Dashboard::new(cfg, Theme::chronos(), None);
+        d.set_themes(Theme::builtins(), Vec::new());
+        run(&mut d, 1280.0, 720.0, 2, Vec::new());
+        assert_eq!(d.theme.id, "chronos");
+        assert_eq!(d.config().theme, "gone");
+    }
+
+    #[test]
+    fn opening_the_editor_changes_nothing_until_the_first_edit() {
+        let mut d = dash();
+        let before = d.config().clone();
+        let actions = run(&mut d, 1280.0, 720.0, 2, key(Key::L, false));
+        assert!(d.editing_layout());
+        assert_eq!(
+            *d.config(),
+            before,
+            "entering edit mode must not modify the config"
+        );
+        assert!(!actions.contains(&UiAction::ConfigChanged));
+    }
+
+    #[test]
+    fn first_keyboard_edit_freezes_the_auto_layout_then_moves_the_panel() {
+        let mut d = dash();
+        run(&mut d, 1280.0, 720.0, 1, key(Key::L, false));
+        let actions = run(&mut d, 1280.0, 720.0, 1, key(Key::ArrowRight, false));
+        assert!(actions.contains(&UiAction::ConfigChanged));
+        assert_eq!(d.config().layout.mode, LayoutMode::Custom);
+        for id in PanelId::ALL {
+            assert!(d.config().layout.rect(id).is_valid());
+        }
+        // The clock moved one grid step to the right of where the automatic layout had put it.
+        let frozen = d.config().layout.clock;
+        assert!(frozen.x > 0.1, "{frozen:?}");
+    }
+
+    #[test]
+    fn selection_keys_resize_and_reset_work() {
+        let mut d = dash();
+        run(&mut d, 1280.0, 720.0, 1, key(Key::L, false));
+        run(&mut d, 1280.0, 720.0, 1, key(Key::Num2, false)); // telemetry
+        let w0 = {
+            run(&mut d, 1280.0, 720.0, 1, key(Key::ArrowRight, true));
+            d.config().layout.telemetry.w
+        };
+        run(&mut d, 1280.0, 720.0, 1, key(Key::ArrowRight, true));
+        assert!(d.config().layout.telemetry.w > w0);
+        run(&mut d, 1280.0, 720.0, 1, key(Key::R, false));
+        assert_eq!(d.config().layout, focus_config::LayoutConfig::default());
+    }
+
+    #[test]
+    fn escape_leaves_the_editor_and_tab_ends_it() {
+        let mut d = dash();
+        run(&mut d, 1280.0, 720.0, 1, key(Key::L, false));
+        assert!(d.editing_layout());
+        run(&mut d, 1280.0, 720.0, 1, key(Key::Escape, false));
+        assert!(!d.editing_layout());
+        run(&mut d, 1280.0, 720.0, 1, key(Key::L, false));
+        run(&mut d, 1280.0, 720.0, 1, key(Key::Tab, false)); // to the Timers page
+        run(&mut d, 1280.0, 720.0, 1, Vec::new());
+        assert!(!d.editing_layout());
+    }
+
+    fn pointer(pos: egui::Pos2) -> egui::Event {
+        egui::Event::PointerMoved(pos)
+    }
+
+    fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    /// Enters the editor, then drags from `from` to `to` in small steps.
+    fn drag(d: &mut Dashboard, from: egui::Pos2, to: egui::Pos2) {
+        let mut frames = vec![
+            key(Key::L, false),
+            vec![pointer(from)],
+            vec![button(from, true)],
+        ];
+        for step in 1..=10 {
+            let t = step as f32 / 10.0;
+            frames.push(vec![pointer(from + (to - from) * t)]);
+        }
+        frames.push(vec![button(to, false)]);
+        frames.push(Vec::new());
+        run_frames(d, 1280.0, 720.0, frames);
+    }
+
+    fn auto_layout() -> Layout {
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        layout::compute_with(screen, &layout::Options::new(true, true, true))
+    }
+
+    #[test]
+    fn dragging_a_panel_moves_it_and_saves_a_custom_layout() {
+        let mut d = dash();
+        let l = auto_layout();
+        let from = l.center.center();
+        drag(&mut d, from, from + egui::vec2(60.0, 40.0));
+        let cfg = &d.config().layout;
+        assert_eq!(cfg.mode, LayoutMode::Custom);
+        let frozen = layout::normalize(l.band, l.center);
+        assert!(
+            cfg.clock.x > frozen.x + 0.02,
+            "{:?} vs {frozen:?}",
+            cfg.clock
+        );
+        assert!(cfg.clock.is_valid());
+        assert!(
+            (cfg.clock.w - frozen.w).abs() < 0.03,
+            "size unchanged by a move"
+        );
+    }
+
+    #[test]
+    fn dragging_the_corner_handle_resizes() {
+        let mut d = dash();
+        let l = auto_layout();
+        let u = l.unit;
+        let corner = egui::pos2(l.center.max.x - 8.0 * u, l.center.max.y - 8.0 * u);
+        drag(&mut d, corner, corner - egui::vec2(120.0, 90.0));
+        let cfg = &d.config().layout;
+        let frozen = layout::normalize(l.band, l.center);
+        assert_eq!(cfg.mode, LayoutMode::Custom);
+        assert!(
+            cfg.clock.w < frozen.w - 0.03,
+            "{:?} vs {frozen:?}",
+            cfg.clock
+        );
+        assert!(cfg.clock.h < frozen.h - 0.03);
+        assert!(
+            (cfg.clock.x - frozen.x).abs() < 0.03,
+            "top-left corner stays"
+        );
+    }
+
+    #[test]
+    fn a_wild_drag_stays_inside_the_band() {
+        let mut d = dash();
+        let l = auto_layout();
+        let from = l.center.center();
+        drag(&mut d, from, egui::pos2(-5000.0, 9000.0));
+        assert!(d.config().layout.clock.is_valid());
+        assert!(d.config().layout.clock.x >= 0.0);
+    }
+
+    #[test]
+    fn shift_tab_goes_back_and_tab_goes_forward() {
+        let mut d = dash();
+        run(&mut d, 1280.0, 720.0, 1, key(Key::Tab, false));
+        assert_eq!(d.page(), Page::Timers);
+        run(&mut d, 1280.0, 720.0, 1, key(Key::Tab, true));
+        assert_eq!(d.page(), Page::Clock);
+        run(&mut d, 1280.0, 720.0, 1, key(Key::Tab, true));
+        assert_eq!(d.page(), Page::World, "wraps backwards");
+    }
+
+    #[test]
+    fn the_editor_is_unavailable_off_the_clock_page() {
+        let mut d = dash();
+        run(&mut d, 1280.0, 720.0, 1, key(Key::Tab, false));
+        run(&mut d, 1280.0, 720.0, 1, key(Key::L, false));
+        assert!(!d.editing_layout());
+    }
+
+    #[test]
+    fn user_animation_speed_zero_stays_zero_whatever_the_theme_says() {
+        let mut theme = Theme::chronos();
+        theme.animation.speed = 2.0;
+        let cfg = AppConfig {
+            effects: focus_config::EffectsConfig {
+                animation_speed: 0.0,
+                ..focus_config::EffectsConfig::default()
+            },
+            ..AppConfig::default()
+        };
+        let mut d = Dashboard::new(cfg, theme, None);
+        assert_eq!(d.anim_speed(), 0.0);
+        run(&mut d, 1280.0, 720.0, 3, Vec::new());
+        assert_eq!(d.anim_time, 0.0);
+        assert!(!d.is_animating());
+    }
+
+    #[test]
+    fn ramp_follows_theme_unless_the_user_overrides() {
+        let mut theme = Theme::chronos();
+        theme.ascii.ramp = RampId::Blocks;
+        let mut d = Dashboard::new(AppConfig::default(), theme, None);
+        assert_eq!(d.scene_ramp, RampId::Blocks);
+        d.config_mut().ascii.ramp = focus_config::RampChoice::Dots;
+        d.sync_scene_ramp();
+        assert_eq!(d.scene_ramp, RampId::Dots);
     }
 }

@@ -30,5 +30,5 @@ use focus_config::Theme;
 /// Installs the bundled fonts and the theme's egui style. Call once when the egui context is created.
 pub fn install(ctx: &egui::Context, theme: &Theme) {
     style::install_fonts(ctx);
-    style::apply(ctx, &UiColors::from_palette(&theme.palette), 1.0);
+    style::apply(ctx, &UiColors::from_theme(theme), 1.0);
 }

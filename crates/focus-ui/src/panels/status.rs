@@ -168,6 +168,32 @@ pub fn draw_status(ui: &Ui, rect: Rect, v: &StatusView<'_>) -> StatusClicks {
     clicks
 }
 
+/// Paints the key-hint bar shown while the layout editor is active.
+pub fn draw_edit_hints(painter: &Painter, rect: Rect, colors: &UiColors, unit: f32) {
+    painter.line_segment(
+        [rect.left_top(), rect.right_top()],
+        Stroke::new(1.0, colors.accent),
+    );
+    let long = "LAYOUT EDIT   DRAG TO MOVE   DRAG CORNER TO RESIZE   1/2/3 SELECT   ARROWS MOVE   SHIFT+ARROWS RESIZE   R RESET   L OR ESC DONE";
+    let short = "LAYOUT EDIT   DRAG / ARROWS   SHIFT RESIZE   R RESET   ESC DONE";
+    let font = mono(11.0 * unit);
+    let fits = |s: &str| {
+        painter
+            .layout_no_wrap(s.to_owned(), font.clone(), colors.accent)
+            .size()
+            .x
+            <= rect.width()
+    };
+    let text = if fits(long) { long } else { short };
+    painter.text(
+        Pos2::new(rect.center().x, rect.center().y + 2.0 * unit),
+        Align2::CENTER_CENTER,
+        text,
+        font,
+        colors.accent,
+    );
+}
+
 /// Paints the key-hint bar.
 pub fn draw_hints(painter: &Painter, rect: Rect, page: Page, colors: &UiColors, unit: f32) {
     painter.line_segment(
@@ -175,7 +201,7 @@ pub fn draw_hints(painter: &Painter, rect: Rect, page: Page, colors: &UiColors, 
         Stroke::new(1.0, colors.grid),
     );
     let page_keys = match page {
-        Page::Clock => "",
+        Page::Clock => "L EDIT LAYOUT   ",
         Page::Timers => {
             "↑↓ SELECT   SPACE START/PAUSE   R RESET   DEL REMOVE   N NEW   1-9 PRESET   "
         }
@@ -184,7 +210,7 @@ pub fn draw_hints(painter: &Painter, rect: Rect, page: Page, colors: &UiColors, 
         Page::World => "",
     };
     let long = format!(
-        "TAB PAGE   {page_keys}F11 FULLSCREEN   F1 SETTINGS   P PROFILE   A ASCII   T TELEMETRY   H HINTS   F3 DIAGNOSTICS   ESC BACK   CTRL+Q QUIT"
+        "TAB PAGE   {page_keys}F11 FULLSCREEN   F1 SETTINGS   P PROFILE   C THEME   A ASCII   T TELEMETRY   H HINTS   F3 DIAGNOSTICS   ESC BACK   CTRL+Q QUIT"
     );
     let medium = format!("TAB PAGE   {page_keys}F1 SETTINGS   F11 FULLSCREEN   ESC BACK");
     let short = "TAB PAGE   F1 SETTINGS   F11 FULLSCREEN   ESC BACK".to_owned();

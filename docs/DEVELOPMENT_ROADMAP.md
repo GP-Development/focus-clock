@@ -1,7 +1,7 @@
 # Development Roadmap
 
 Legend: ✅ done & verified · 🟡 partly done / verification limited · ⬜ not started.
-Current milestone: **M4 done on Linux** (🟡: Windows unverified; toast/audio and native power events deferred). Next: M5.
+Current milestone: **M5 done on Linux** (🟡: Windows unverified; toast/audio and native power events deferred). Next: M6.
 
 ## M0 — Bootstrap ✅
 
@@ -67,9 +67,21 @@ Decisions: [ADR-0009](decisions/0009-focus-mode.md). Verified on Linux only (uni
 | In-app editor for `[focus]` settings | ⬜ | edit `config.toml` for now |
 | Completion sound / OS toast | ⬜ deferred | ADR-0008 |
 
-## M5 — Layout & theme engine ⬜
+## M5 — Layout & theme engine 🟡
 
-Panel layout engine (move/resize/save), user theme files + hot reload, typography/border/spacing in themes, ASCII palette selection.
+Decisions: [ADR-0010](decisions/0010-layout-and-theme-engine.md). Verified on Linux only (unit tests + a software-Vulkan run).
+
+| Item | Status | Notes |
+|---|---|---|
+| Panel layout engine: move / resize / save (Clock page: clock, telemetry, ASCII) | ✅ | band-relative rectangles in `[layout]`, grid snap, mouse + keyboard editor (`L`), auto/custom modes, reset |
+| Layout validation (hostile rectangles, NaN, off-band, too small) | ✅ | `focus-config::layout`, schema tests |
+| Theme schema: typography scale, borders, spacing, ASCII ramp/tint, animation multiplier | ✅ | optional sections, clamped; contrast floor 3:1 |
+| Built-in themes CHRONOS / AMBER / ICE, `C` to cycle, Settings picker | ✅ | all parse + pass the rules in tests |
+| User theme files `themes/*.toml` with caps, symlink refusal, last-valid retention | ✅ | `ThemeCatalog`; 14 tests incl. hostile files |
+| Hot reload | ✅ | 2 s poll of name/size/mtime (no new dependency) |
+| ASCII palette selection (`[ascii] ramp`, theme default + override) | ✅ | |
+| Named / multiple saved layouts, per-page layouts, per-theme effect defaults, in-app theme editor | ⬜ deferred | additive; see ADR-0010 |
+| Windows verification (high-DPI drag, `%APPDATA%\FocusClock\themes`, mtime granularity on NTFS) | ⬜ | TESTING.md §6 |
 
 ## M6 — Post-processing ⬜
 

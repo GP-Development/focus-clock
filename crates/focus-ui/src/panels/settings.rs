@@ -3,7 +3,7 @@
 use egui::{
     Align2, Color32, Context, Frame, Id, Order, RichText, ScrollArea, Slider, Stroke, vec2,
 };
-use focus_config::{AppConfig, HourFormat, PerformanceProfile};
+use focus_config::{AppConfig, HourFormat, PerformanceProfile, RampChoice, Theme};
 
 use crate::style::{UiColors, bold, mono};
 
@@ -16,6 +16,8 @@ pub struct SettingsOutcome {
     pub changed: bool,
     /// The user changed the fullscreen checkbox to this value.
     pub set_fullscreen: Option<bool>,
+    /// The user asked to edit the Clock-page layout.
+    pub edit_layout: bool,
 }
 
 /// Inputs for [`show`].
@@ -29,6 +31,12 @@ pub struct SettingsView<'a> {
     pub fullscreen: bool,
     /// Notice about config recovery (shown in the warning colour), if any.
     pub notice: Option<&'a str>,
+    /// Problems found while loading user themes (shown in the warning colour).
+    pub theme_notices: &'a [String],
+    /// Every available theme.
+    pub themes: &'a [Theme],
+    /// Whether a saved (custom) Clock-page layout is active.
+    pub layout_custom: bool,
     /// Maximum window height in points.
     pub max_height: f32,
 }
@@ -117,6 +125,13 @@ pub fn show(ctx: &Context, config: &mut AppConfig, v: &SettingsView<'_>) -> Sett
                 ui.add_space(4.0 * u);
                 ui.label(RichText::new(n).font(mono(12.0 * u)).color(c.warning));
             }
+            for n in v.theme_notices.iter().take(4) {
+                ui.label(
+                    RichText::new(format!("THEME: {n}"))
+                        .font(mono(11.0 * u))
+                        .color(c.warning),
+                );
+            }
 
             ScrollArea::vertical()
                 .max_height((v.max_height - 120.0 * u).max(160.0))
@@ -191,6 +206,22 @@ pub fn show(ctx: &Context, config: &mut AppConfig, v: &SettingsView<'_>) -> Sett
                             );
                         });
 
+                    section(ui, "THEME (C)", c, u);
+                    ui.horizontal_wrapped(|ui| {
+                        for t in v.themes {
+                            changed |= ui
+                                .selectable_value(&mut config.theme, t.id.clone(), &t.name)
+                                .changed();
+                        }
+                    });
+                    ui.label(
+                        RichText::new(
+                            "Your own themes: .toml files in the \"themes\" folder next to config.toml (reloaded live).",
+                        )
+                        .font(mono(11.0 * u))
+                        .color(c.secondary),
+                    );
+
                     section(ui, "PERFORMANCE PROFILE (P)", c, u);
                     ui.horizontal_wrapped(|ui| {
                         for p in PerformanceProfile::ALL {
@@ -251,6 +282,34 @@ pub fn show(ctx: &Context, config: &mut AppConfig, v: &SettingsView<'_>) -> Sett
                             );
                             check(ui, "Key hints (H)", &mut config.panels.hints, &mut changed);
                         });
+
+                    section(ui, "ASCII PALETTE", c, u);
+                    ui.horizontal_wrapped(|ui| {
+                        for r in RampChoice::ALL {
+                            changed |= ui
+                                .selectable_value(&mut config.ascii.ramp, r, r.label())
+                                .changed();
+                        }
+                    });
+
+                    section(ui, "LAYOUT (L ON THE CLOCK PAGE)", c, u);
+                    ui.horizontal(|ui| {
+                        ui.label(if v.layout_custom {
+                            "Custom layout"
+                        } else {
+                            "Automatic layout"
+                        });
+                        if ui.button("EDIT LAYOUT").clicked() {
+                            out.edit_layout = true;
+                        }
+                        if ui
+                            .add_enabled(v.layout_custom, egui::Button::new("RESET LAYOUT"))
+                            .clicked()
+                        {
+                            config.layout.reset();
+                            changed = true;
+                        }
+                    });
 
                     ui.add_space(10.0 * u);
                     ui.horizontal(|ui| {

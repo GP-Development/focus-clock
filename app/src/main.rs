@@ -14,7 +14,7 @@ mod icon;
 mod persist;
 mod repaint;
 
-use focus_config::{AppConfig, AppState, ConfigStore, LoadReport, TomlStore};
+use focus_config::{AppConfig, AppState, ConfigStore, LoadReport, ThemeCatalog, TomlStore};
 
 use crate::app::{FocusClockApp, Startup};
 use crate::cli::Command;
@@ -93,12 +93,18 @@ fn load_startup(fullscreen_override: Option<bool>) -> Startup {
         (Some(a), Some(b)) => Some(format!("{a} {b}")),
         (a, b) => a.or(b),
     };
+    // Built-in themes plus any user themes in `<config dir>/themes` (size-capped, validated, never followed through
+    // symlinks; see `focus_config::theme_store`).
+    let themes = store
+        .as_ref()
+        .map_or_else(ThemeCatalog::builtin_only, |s| ThemeCatalog::scan(s.dir()));
     Startup {
         config,
         notice,
         store,
         state,
         state_store,
+        themes,
     }
 }
 

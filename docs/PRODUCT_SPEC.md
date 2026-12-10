@@ -41,8 +41,8 @@ Typography: JetBrains Mono (OFL), bundled. See [UI_UX.md](UI_UX.md).
 | 5 | **Focus mode** | Pomodoro intervals, short/long breaks, daily goal, history, statistics, distraction-free presentation | **[IMPL]** M4 — Focus page; configurable lengths/cycle/goal/auto-advance in `[focus]`; skip/stop; honest outcomes (a phase that ended unwatched is *missed*, never counted); ≤ 1000-entry history in `state.toml`; derived today/7-day/streak/total statistics; zen view. Sound/toast: deferred (ADR-0008); in-app settings editor: [PLAN] |
 | 6 | **ASCII engine** | Static compositions, animated art, procedural visuals, density controls, palettes, box drawing, luminance→char, configurable resolution | **[PART]** ramps, grids, box drawing, progress bars, animated procedural orbit scene, static banner — done. User-selectable palettes/resolution UI: [PLAN] |
 | 7 | **Scene engine** | Multiple environments, animated backgrounds, starfields, grids, particles, astronomical views | **[PART]** one GPU background scene (haze/stars/grid) + one ASCII scene. Scene switching, particles: [PLAN] |
-| 8 | **Theme engine** | Colours, typography, borders, spacing, effects, charsets, animation speeds; arbitrary user palettes | **[PART]** palette schema (arbitrary hex) + built-in CHRONOS loaded from TOML. Typography/border/spacing/charset in theme files: [PLAN] M5 |
-| 9 | **Layout engine** | Modular, resizable, positionable panels; visibility; saved layouts | **[PART]** panel visibility toggles + responsive fixed layout. Engine: [PLAN] M5 |
+| 8 | **Theme engine** | Colours, typography, borders, spacing, effects, charsets, animation speeds; arbitrary user palettes | **[IMPL]** M5: palette + typography scale, borders, spacing, ASCII ramp/tint, animation multiplier; built-ins CHRONOS/AMBER/ICE; user themes from `themes/*.toml` with hot reload (ADR-0010). Per-theme effect defaults: [PLAN] |
+| 9 | **Layout engine** | Modular, resizable, positionable panels; visibility; saved layouts | **[IMPL]** M5: Clock-page layout editor (drag/resize/keyboard, grid snap, saved in `[layout]`), auto/custom modes (ADR-0010). Named layouts, per-page layouts: [PLAN] |
 | 10 | **Astronomical mode** | Sun position, sunrise/sunset, lunar phase, day/night, starfields, orbital visualisation | **[PLAN]** M7 (starfield + orbit art exist as visuals only, not astronomically accurate) |
 
 ## 4. Milestone 1 acceptance (Visual Foundation)
@@ -70,6 +70,8 @@ Typography: JetBrains Mono (OFL), bundled. See [UI_UX.md](UI_UX.md).
 | Focus page: `Space` `N` `R` `Z` | Start/pause/resume (or begin the waiting phase) · skip to next phase · stop · distraction-free view |
 | `Enter` | Dismiss an elapsed-timer alert (any page); otherwise start a finished focus phase's successor |
 | `P` | Cycle performance profile |
+| `C` | Cycle theme |
+| `L` | (Clock page) Edit the panel layout: drag to move/resize, `1/2/3` select, arrows move, `Shift`+arrows resize, `R` reset, `L`/`Esc` done |
 | `A` / `T` / `H` | Toggle ASCII panel / telemetry panel / key hints |
 | `F3` | Toggle diagnostics HUD |
 | `Ctrl+Q` | Quit |

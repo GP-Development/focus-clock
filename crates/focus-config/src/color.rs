@@ -66,6 +66,27 @@ impl Rgb {
     }
 }
 
+/// WCAG 2.x contrast ratio between two colours (`1.0..=21.0`).
+///
+/// Used to refuse themes whose text would be (nearly) invisible against the background.
+#[must_use]
+pub fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
+    fn channel(c: u8) -> f64 {
+        let v = f64::from(c) / 255.0;
+        if v <= 0.039_28 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    fn luminance(c: Rgb) -> f64 {
+        0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+    }
+    let (la, lb) = (luminance(a), luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
 impl TryFrom<String> for Rgb {
     type Error = ColorError;
     fn try_from(value: String) -> Result<Self, Self::Error> {
@@ -118,5 +139,13 @@ mod tests {
     #[test]
     fn unit_conversion() {
         assert_eq!(Rgb::new(0, 255, 0).to_unit_rgb(), [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn contrast_extremes_and_symmetry() {
+        let (black, white) = (Rgb::new(0, 0, 0), Rgb::new(255, 255, 255));
+        assert!((contrast_ratio(black, white) - 21.0).abs() < 1e-9);
+        assert!((contrast_ratio(white, black) - 21.0).abs() < 1e-9);
+        assert!((contrast_ratio(white, white) - 1.0).abs() < 1e-12);
     }
 }

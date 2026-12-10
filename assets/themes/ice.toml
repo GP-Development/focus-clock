@@ -1,0 +1,28 @@
+# ICE — cool blue-white, rounded borders, roomier spacing and slightly larger text.
+# Schema: docs/CONFIGURATION.md §3.
+id = "ice"
+name = "ICE"
+
+[palette]
+background = "#060B14"
+surface    = "#0E1826"
+primary    = "#E3F2FF"
+accent     = "#7CC4FF"
+secondary  = "#5B7C9C"
+grid       = "#1E3550"
+warning    = "#FFB454"
+
+[typography]
+scale = 1.05
+
+[borders]
+style = "rounded"
+width = 1.5
+brackets = false
+
+[spacing]
+density = 1.15
+
+[ascii]
+ramp = "dots"
+tint = "accent"
