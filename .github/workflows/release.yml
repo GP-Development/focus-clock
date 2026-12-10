@@ -1,0 +1,117 @@
+# Windows release build — runs ONLY when a SemVer tag `vMAJOR.MINOR.PATCH[-prerelease]` is pushed.
+# It never runs on pull requests, branch pushes or manually, so ordinary work (and this workflow's own PR) builds nothing.
+# How to cut a release (and the SemVer rules): docs/BUILD_AND_RELEASE.md §8. Security notes: docs/SECURITY.md §6 (CI/release).
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"   # coarse glob; the strict SemVer check is the first step below
+
+# Least privilege: everything is read-only unless a job asks for more.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build and test (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read          # no write token while untrusted-ish build code (cargo build scripts) runs
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0              # needed for the "tag is on main" check
+          persist-credentials: false  # do not leave the token in .git/config for build scripts to read
+
+      # The tag name is passed through an env var, never interpolated into the script (script-injection safety).
+      - name: Validate tag (SemVer 2.0, matches Cargo.toml, commit is on main)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $semver = '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?$'
+          if ($env:TAG -notmatch $semver) { throw "Tag '$env:TAG' is not a valid SemVer tag (expected vMAJOR.MINOR.PATCH[-prerelease], no build metadata)." }
+          $version = $env:TAG.Substring(1)
+          $line = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $line) { throw 'Could not find the workspace version in Cargo.toml.' }
+          $cargo = $line.Matches[0].Groups[1].Value
+          if ($cargo -ne $version) { throw "Tag version '$version' does not match Cargo.toml workspace version '$cargo'. Bump the version in a merged commit first." }
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Tagged commit is not reachable from main. Releases are cut from main only." }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      # Same gate as docs/TESTING.md §1, with --locked so Cargo.lock cannot drift.
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build release executable
+        run: cargo build --release --locked -p focus-clock
+
+      - name: Package
+        run: |
+          $name = "focus-clock-v$env:VERSION-windows-x86_64"
+          New-Item -ItemType Directory -Path "dist/$name" | Out-Null
+          Copy-Item target/release/focus-clock.exe "dist/$name/"
+          Copy-Item LICENSE "dist/$name/"
+          Copy-Item assets/fonts/JetBrainsMono-OFL.txt "dist/$name/"   # font licence must accompany distribution
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Out-File -FilePath dist/SHA256SUMS.txt -Encoding ascii
+          Get-Content dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write         # the only job that can create a release; it checks out and builds nothing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: dist
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          flags=()
+          # A SemVer pre-release (anything with "-", e.g. v1.0.0-rc.1) is marked as a pre-release on the releases page.
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" dist/*.zip dist/SHA256SUMS.txt \
+            --repo "$REPO" --verify-tag --title "Focus Clock $TAG" --generate-notes "${flags[@]}"

@@ -111,8 +111,12 @@ Next milestone: M6 (Post-processing).
 4. M5 leftovers (additive, see ADR-0010): named/per-page layouts, per-theme effect defaults, in-app theme editing.
 5. M6 Post-processing (`docs/DEVELOPMENT_ROADMAP.md`): plan first (new ADR; may need a custom egui-wgpu pass driver).
 
+## I2. Releases
+Tags trigger `.github/workflows/release.yml` (Windows build → GitHub Releases). **Never tag by default**; only when the owner asks. Follow `docs/BUILD_AND_RELEASE.md` §8.
+If major vs minor vs patch is not obvious, **stop and ask with `AskUserQuestion`** before tagging. Tag = `v` + `Cargo.toml` version, on `main`.
+
 ## J. Prohibited shortcuts
 - Don't weaken lints, skip/quarantine tests, or `#[allow]` to get green. Don't add `unsafe`.
 - Don't claim Windows/GPU verification that wasn't done. Don't bump wgpu independently of egui-wgpu.
 - Don't add network/telemetry/plugin code, or OS calls outside `focus-platform`.
-- Don't rewrite history or force-push; don't commit `target/`, config files, logs, or secrets.
+- Don't create, move or delete git tags unless the owner asked for a release (§I2). Don't rewrite history or force-push; don't commit `target/`, config files, logs, or secrets.
