@@ -90,7 +90,7 @@ impl CloudParams {
         f[28] = self.min_px.max(0.5);
         f[29] = self.max_px.clamp(1.0, 256.0);
         let mut out = [0u8; STARS_UNIFORM_SIZE];
-        for (chunk, v) in out.chunks_exact_mut(4).zip(f) {
+        for (chunk, v) in out.as_chunks_mut::<4>().0.iter_mut().zip(f) {
             chunk.copy_from_slice(&(if v.is_finite() { v } else { 0.0 }).to_ne_bytes());
         }
         out
