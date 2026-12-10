@@ -1,7 +1,7 @@
 //! The vocabulary between the UI and the application shell.
 
 /// Requests the UI makes of the shell. The UI performs no I/O itself; the shell executes these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum UiAction {
     /// Switch between borderless fullscreen and the windowed fallback.
     ToggleFullscreen,
@@ -9,6 +9,10 @@ pub enum UiAction {
     SetFullscreen(bool),
     /// The configuration was edited; the shell should persist it (debounced) and re-plan repaints.
     ConfigChanged,
+    /// Change timers (the shell executes it against the timer engine).
+    Timer(focus_core::TimerCommand),
+    /// Change the stopwatch.
+    Stopwatch(focus_core::StopwatchCommand),
     /// Quit the application.
     Quit,
 }

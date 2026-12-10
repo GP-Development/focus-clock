@@ -19,7 +19,7 @@ fn missing_file_yields_defaults() {
     let (_d, s) = store();
     let r = s.load();
     assert_eq!(r.outcome, LoadOutcome::Missing);
-    assert_eq!(r.config, AppConfig::default());
+    assert_eq!(r.value, AppConfig::default());
     assert!(r.notice().is_none());
 }
 
@@ -34,7 +34,7 @@ fn save_then_load_round_trips() {
     s.save(&cfg).unwrap();
     let r = s.load();
     assert_eq!(r.outcome, LoadOutcome::Loaded);
-    assert_eq!(r.config, cfg);
+    assert_eq!(r.value, cfg);
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn repeated_saves_overwrite_atomically() {
     for i in 0..5 {
         cfg.effects.grid = f64::from(i) / 10.0;
         s.save(&cfg).unwrap();
-        assert_eq!(s.load().config.effects.grid, cfg.effects.grid);
+        assert_eq!(s.load().value.effects.grid, cfg.effects.grid);
     }
 }
 
@@ -68,7 +68,7 @@ fn garbage_is_quarantined_and_defaults_used() {
         "{:?}",
         r.outcome
     );
-    assert_eq!(r.config, AppConfig::default());
+    assert_eq!(r.value, AppConfig::default());
     assert!(r.notice().unwrap().contains("config.toml.corrupt"));
     assert!(!s.path().exists(), "bad file must be moved away");
     assert_eq!(
@@ -108,7 +108,7 @@ fn newer_corrupt_does_not_clobber_user_values_in_valid_sections() {
     .unwrap();
     let r = s.load();
     assert_eq!(r.outcome, LoadOutcome::Loaded);
-    assert_eq!(r.config.effects.grid, 0.1);
+    assert_eq!(r.value.effects.grid, 0.1);
     assert_eq!(r.corrections.len(), 1);
     assert!(r.notice().unwrap().contains("repaired"));
 }
@@ -136,4 +136,104 @@ fn stale_temp_file_from_a_crashed_save_is_harmless() {
     assert_eq!(s.load().outcome, LoadOutcome::Loaded);
     s.save(&AppConfig::default()).unwrap();
     assert!(!d.path().join("config.toml.tmp").exists());
+}
+
+// ---- state.toml through the generic store (ADR-0006) ----------------------------------------
+
+mod state_store {
+    use std::fs;
+
+    use focus_config::{
+        AppState, ConfigStore, LoadOutcome, MAX_CONFIG_BYTES, RepeatKind, StopwatchRec, TimerRec,
+        TimerStateKind, TomlStore,
+    };
+
+    fn store() -> (tempfile::TempDir, TomlStore<AppState>) {
+        let dir = tempfile::tempdir().unwrap();
+        let s = TomlStore::new(dir.path().to_path_buf()).unwrap();
+        (dir, s)
+    }
+
+    fn sample() -> AppState {
+        AppState {
+            timers: vec![TimerRec {
+                id: 7,
+                name: "TEA".into(),
+                duration_ms: 180_000,
+                repeat: RepeatKind::Once,
+                repeat_count: 0,
+                repeats_done: 0,
+                state: TimerStateKind::Paused,
+                deadline_ms: None,
+                remaining_ms: Some(90_000),
+                at_ms: None,
+                missed: false,
+            }],
+            stopwatch: StopwatchRec {
+                elapsed_ms: 1234,
+                ..StopwatchRec::default()
+            },
+            ..AppState::default()
+        }
+    }
+
+    #[test]
+    fn missing_state_is_defaults_without_a_notice() {
+        let (_d, s) = store();
+        let r = s.load();
+        assert_eq!(r.outcome, LoadOutcome::Missing);
+        assert_eq!(r.value, AppState::default());
+        assert!(r.notice().is_none());
+    }
+
+    #[test]
+    fn state_round_trips_and_uses_its_own_file_names() {
+        let (d, s) = store();
+        s.save(&sample()).unwrap();
+        assert!(d.path().join("state.toml").is_file());
+        assert!(
+            !d.path().join("state.toml.tmp").exists(),
+            "temp file left behind"
+        );
+        let r = s.load();
+        assert_eq!(r.outcome, LoadOutcome::Loaded);
+        assert_eq!(r.value, sample());
+    }
+
+    #[test]
+    fn corrupt_state_is_quarantined_as_state_toml_corrupt_and_config_is_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = ConfigStore::new(dir.path().to_path_buf()).unwrap();
+        cfg.save(&focus_config::AppConfig::default()).unwrap();
+        let s: TomlStore<AppState> = TomlStore::new(dir.path().to_path_buf()).unwrap();
+        fs::write(s.path(), "[[timers\nthis is not toml").unwrap();
+        let r = s.load();
+        assert!(matches!(r.outcome, LoadOutcome::Recovered { .. }));
+        assert_eq!(r.value, AppState::default());
+        assert!(r.notice().unwrap().starts_with("State was unreadable"));
+        assert!(dir.path().join("state.toml.corrupt").is_file());
+        assert!(!dir.path().join("config.toml.corrupt").exists());
+        assert_eq!(
+            cfg.load().outcome,
+            LoadOutcome::Loaded,
+            "config unaffected by state corruption"
+        );
+    }
+
+    #[test]
+    fn oversized_state_is_rejected_without_being_parsed() {
+        let (d, s) = store();
+        fs::write(
+            s.path(),
+            vec![b'#'; usize::try_from(MAX_CONFIG_BYTES).unwrap() + 10],
+        )
+        .unwrap();
+        assert!(matches!(s.load().outcome, LoadOutcome::Recovered { .. }));
+        assert!(d.path().join("state.toml.corrupt").is_file());
+    }
+
+    #[test]
+    fn relative_directory_is_refused() {
+        assert!(TomlStore::<AppState>::new("relative/dir".into()).is_err());
+    }
 }

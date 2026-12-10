@@ -3,16 +3,21 @@
 use egui::{Context, Id, Key, LayerId, Modifiers, Order, Rect, Sense, Ui};
 use focus_ascii::OrbitScene;
 use focus_config::{AppConfig, Theme};
-use focus_core::ClockSnapshot;
+use focus_core::{ClockSnapshot, StopwatchView, TimerCommand, TimerStatus, TimerView, WorldRow};
 use focus_renderer::{EffectColors, EffectParams, Pass, paint_callback};
 
 use crate::actions::{RenderInfo, UiAction};
+use crate::fmt;
 use crate::layout::{self, Layout};
+use crate::page::Page;
 use crate::panels::clock::{self, ClockView};
 use crate::panels::settings::{self, SettingsView};
 use crate::panels::status::{self, StatusView};
+use crate::panels::stopwatch::{self as sw_panel, StopwatchPanelView};
+use crate::panels::timers::{self as timers_panel, TimersState, TimersView};
+use crate::panels::world::{self as world_panel, WorldView};
 use crate::panels::{ascii, telemetry};
-use crate::style::{self, UiColors, mono};
+use crate::style::{self, UiColors, bold, mono};
 
 /// Per-frame inputs from the shell.
 #[derive(Debug, Clone, Copy)]
@@ -23,7 +28,18 @@ pub struct FrameContext<'a> {
     pub render: &'a RenderInfo,
     /// Whether the window is currently fullscreen.
     pub fullscreen: bool,
+    /// Timer states for this frame.
+    pub timers: &'a [TimerView],
+    /// Stopwatch reading for this frame.
+    pub stopwatch: &'a StopwatchView,
+    /// World-clock rows (only filled while [`Dashboard::page`] is [`Page::World`]).
+    pub world: &'a [WorldRow],
 }
+
+/// How long a transient message stays on screen.
+const FLASH_SECS: f64 = 4.0;
+/// Pulse rate of the "timer elapsed" banner (cycles per second).
+const ALERT_HZ: f64 = 1.2;
 
 /// Animation time is wrapped at 2^18 s (≈3 days) so it stays exactly representable in the shader's `f32`;
 /// the wrap is a single imperceptible discontinuity every few days.
@@ -45,6 +61,11 @@ pub struct Dashboard {
     anim_time: f64,
     last_input_time: Option<f64>,
     styled_unit: f32,
+    page: Page,
+    timers_ui: TimersState,
+    pending_flash: Option<String>,
+    flash: Option<(String, f64)>,
+    alerting: bool,
 }
 
 impl Dashboard {
@@ -63,7 +84,24 @@ impl Dashboard {
             anim_time: 0.0,
             last_input_time: None,
             styled_unit: 0.0,
+            page: Page::default(),
+            timers_ui: TimersState::default(),
+            pending_flash: None,
+            flash: None,
+            alerting: false,
         }
+    }
+
+    /// The page currently shown.
+    #[must_use]
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    /// Shows `message` briefly at the bottom of the screen (used by the shell to report refused commands and
+    /// detected clock changes).
+    pub fn flash(&mut self, message: impl Into<String>) {
+        self.pending_flash = Some(message.into());
     }
 
     /// The current configuration (including edits made through the UI).
@@ -93,7 +131,16 @@ impl Dashboard {
     #[must_use]
     pub fn is_animating(&self) -> bool {
         let e = &self.config.effects;
-        e.animation_speed > 0.0 && (e.background || self.config.panels.ascii)
+        e.animation_speed > 0.0 && (e.background || self.config.panels.ascii || self.alerting)
+    }
+
+    /// `0..=1` pulse for alerts; constant `1.0` when animation is switched off (reduced motion).
+    fn pulse(&self, ctx: &Context) -> f32 {
+        if self.config.effects.animation_speed <= 0.0 {
+            return 1.0;
+        }
+        let t = ctx.input(|i| i.time);
+        (0.5 + 0.5 * (t * std::f64::consts::TAU * ALERT_HZ).sin()) as f32
     }
 
     /// Paints one frame and returns the actions the shell must perform.
@@ -108,6 +155,17 @@ impl Dashboard {
         );
         self.sync_style(&ctx, layout.unit);
         self.advance_animation(&ctx);
+        self.alerting = fc
+            .timers
+            .iter()
+            .any(|t| matches!(t.status, TimerStatus::Elapsed { .. }));
+        let now = ctx.input(|i| i.time);
+        if let Some(msg) = self.pending_flash.take() {
+            self.flash = Some((msg, now + FLASH_SECS));
+        }
+        if self.flash.as_ref().is_some_and(|(_, until)| now >= *until) {
+            self.flash = None;
+        }
 
         let mut actions = Vec::new();
         let before = self.config.clone();
@@ -123,7 +181,8 @@ impl Dashboard {
             actions.push(UiAction::ToggleFullscreen);
         }
 
-        self.paint_panels(ui, &layout, fc);
+        self.paint_panels(ui, &layout, fc, &mut actions);
+        self.paint_alert_and_flash(ui, &layout, fc, &mut actions);
 
         if self.settings_open {
             let view = SettingsView {
@@ -173,12 +232,35 @@ impl Dashboard {
             (self.anim_time + dt * self.config.effects.animation_speed) % ANIM_TIME_WRAP_S;
     }
 
+    /// Whether keystrokes belong to a text field (or a settings widget) rather than to the dashboard shortcuts.
+    fn typing(&self, ctx: &Context) -> bool {
+        ctx.text_edit_focused() || (self.settings_open && ctx.egui_wants_keyboard_input())
+    }
+
     fn handle_keys(&mut self, ctx: &Context, fc: &FrameContext<'_>, actions: &mut Vec<UiAction>) {
         let press = |mods: Modifiers, key: Key| ctx.input_mut(|i| i.consume_key(mods, key));
+        let typing = self.typing(ctx);
+        // egui moves keyboard focus onto buttons with Tab/arrow keys. The dashboard is driven by its own shortcuts
+        // (and buttons are mouse-driven), so outside text fields focus is dropped: otherwise a focused button would
+        // swallow the arrow keys and turn Space/Enter into clicks.
+        if !typing {
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+        }
 
-        // Esc always works: close the overlay first, otherwise leave fullscreen.
+        // Esc always works. While typing it just leaves the text field; otherwise it closes the overlay, then
+        // leaves fullscreen.
         if press(Modifiers::NONE, Key::Escape) {
-            if self.settings_open {
+            if typing {
+                ctx.memory_mut(|m| {
+                    if let Some(id) = m.focused() {
+                        m.surrender_focus(id);
+                    }
+                });
+            } else if self.settings_open {
                 self.settings_open = false;
             } else if fc.fullscreen {
                 actions.push(UiAction::SetFullscreen(false));
@@ -197,9 +279,32 @@ impl Dashboard {
             self.show_diagnostics = !self.show_diagnostics;
         }
 
-        // Single-letter shortcuts are suppressed while a text field has focus (none exist yet).
-        if ctx.egui_wants_keyboard_input() {
+        // Single-letter shortcuts are suppressed while a text field has focus.
+        if typing {
             return;
+        }
+        if press(Modifiers::NONE, Key::Tab) {
+            self.page = self.page.next();
+        }
+        if press(Modifiers::SHIFT, Key::Tab) {
+            self.page = self.page.prev();
+        }
+        // Enter dismisses elapsed-timer alerts from any page.
+        if self.alerting && press(Modifiers::NONE, Key::Enter) {
+            actions.push(UiAction::Timer(TimerCommand::AcknowledgeAll));
+        }
+        match self.page {
+            Page::Timers => {
+                let acts = timers_panel::handle_keys(
+                    ctx,
+                    &mut self.timers_ui,
+                    fc.timers,
+                    &self.config.timers.presets,
+                );
+                actions.extend(acts);
+            }
+            Page::Stopwatch => actions.extend(sw_panel::handle_keys(ctx)),
+            Page::Clock | Page::World => {}
         }
         if press(Modifiers::NONE, Key::S) {
             self.settings_open = !self.settings_open;
@@ -269,7 +374,13 @@ impl Dashboard {
             .add(paint_callback(screen, Pass::Overlay, params));
     }
 
-    fn paint_panels(&mut self, ui: &mut Ui, l: &Layout, fc: &FrameContext<'_>) {
+    fn paint_panels(
+        &mut self,
+        ui: &mut Ui,
+        l: &Layout,
+        fc: &FrameContext<'_>,
+        actions: &mut Vec<UiAction>,
+    ) {
         let (c, u) = (self.colors, l.unit);
         let animating = self.is_animating();
         let zone_text = format!("{} · {}", fc.clock.zone_label, fc.clock.offset_label);
@@ -281,29 +392,92 @@ impl Dashboard {
                 theme_name: &self.theme.name,
                 zone_text: &zone_text,
                 settings_open: self.settings_open,
+                page: self.page,
                 colors: &c,
                 unit: u,
             },
         );
-        if clicked {
+        if let Some(page) = clicked.page {
+            self.page = page;
+        }
+        if clicked.settings {
             self.settings_open = !self.settings_open;
         }
         if let Some(h) = l.hints {
-            status::draw_hints(ui.painter(), h, &c, u);
+            status::draw_hints(ui.painter(), h, self.page, &c, u);
         }
 
         let painter = ui.painter().clone();
-        clock::draw(
-            &painter,
-            l.center,
-            &ClockView {
-                clock: fc.clock,
-                config: &self.config.clock,
-                colors: &c,
-                unit: u,
-                animating,
-            },
-        );
+        let pulse = self.pulse(ui.ctx());
+        match self.page {
+            Page::Clock => {
+                let ticker = ticker_text(fc);
+                let mut area = l.center;
+                if let Some(text) = &ticker {
+                    area.max.y = (area.max.y - 34.0 * u).max(area.min.y);
+                    let strip = Rect::from_min_max(
+                        egui::pos2(l.center.min.x, area.max.y + 4.0 * u),
+                        l.center.max,
+                    );
+                    painter.text(
+                        strip.center(),
+                        egui::Align2::CENTER_CENTER,
+                        text,
+                        mono(14.0 * u),
+                        c.accent,
+                    );
+                }
+                clock::draw(
+                    &painter,
+                    area,
+                    &ClockView {
+                        clock: fc.clock,
+                        config: &self.config.clock,
+                        colors: &c,
+                        unit: u,
+                        animating,
+                    },
+                );
+            }
+            Page::Timers => {
+                let acts = timers_panel::draw(
+                    ui,
+                    l.center,
+                    &mut self.timers_ui,
+                    &TimersView {
+                        timers: fc.timers,
+                        presets: &self.config.timers.presets,
+                        colors: &c,
+                        unit: u,
+                        pulse,
+                    },
+                );
+                actions.extend(acts);
+            }
+            Page::Stopwatch => {
+                let acts = sw_panel::draw(
+                    ui,
+                    l.center,
+                    &StopwatchPanelView {
+                        view: fc.stopwatch,
+                        colors: &c,
+                        unit: u,
+                    },
+                );
+                actions.extend(acts);
+            }
+            Page::World => world_panel::draw(
+                ui,
+                l.center,
+                &WorldView {
+                    rows: fc.world,
+                    home_label: &fc.clock.zone_label,
+                    colors: &c,
+                    unit: u,
+                    seconds: self.config.clock.show_seconds,
+                },
+            ),
+        }
         if let Some(r) = l.left {
             telemetry::draw(
                 &painter,
@@ -328,6 +502,88 @@ impl Dashboard {
                     colors: &c,
                     unit: u,
                 },
+            );
+        }
+    }
+
+    /// The elapsed-timer banner (any page) and the transient message line.
+    fn paint_alert_and_flash(
+        &self,
+        ui: &Ui,
+        l: &Layout,
+        fc: &FrameContext<'_>,
+        actions: &mut Vec<UiAction>,
+    ) {
+        let (c, u) = (self.colors, l.unit);
+        let elapsed: Vec<&TimerView> = fc
+            .timers
+            .iter()
+            .filter(|t| matches!(t.status, TimerStatus::Elapsed { .. }))
+            .collect();
+        if let Some(first) = elapsed.first() {
+            let pulse = self.pulse(ui.ctx());
+            let missed = matches!(first.status, TimerStatus::Elapsed { missed: true });
+            let more = elapsed.len() - 1;
+            let text = format!(
+                "▶ {} {}{}   ·   ENTER OR CLICK TO DISMISS",
+                first.name,
+                if missed {
+                    "ELAPSED WHILE AWAY"
+                } else {
+                    "ELAPSED"
+                },
+                if more > 0 {
+                    format!("  (+{more} MORE)")
+                } else {
+                    String::new()
+                },
+            );
+            let w = (ui
+                .painter()
+                .layout_no_wrap(text.clone(), bold(16.0 * u), c.primary)
+                .size()
+                .x
+                + 48.0 * u)
+                .min(l.status.width());
+            let rect = Rect::from_center_size(
+                egui::pos2(l.status.center().x, l.status.max.y + 40.0 * u),
+                egui::vec2(w, 44.0 * u),
+            );
+            let click = ui.interact(rect, Id::unique("focus_alert_banner"), Sense::click());
+            let painter = ui.painter();
+            painter.rect_filled(
+                rect,
+                0.0,
+                UiColors::fade(
+                    UiColors::mix(c.background, c.warning, 0.35 + 0.4 * pulse),
+                    0.96,
+                ),
+            );
+            painter.rect_stroke(
+                rect,
+                0.0,
+                egui::Stroke::new(2.0, UiColors::mix(c.warning, c.primary, pulse * 0.5)),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                bold(16.0 * u),
+                c.primary,
+            );
+            if click.clicked() {
+                actions.push(UiAction::Timer(TimerCommand::AcknowledgeAll));
+            }
+        }
+        if let Some((msg, _)) = &self.flash {
+            let y = l.hints.map_or(l.center.max.y, |h| h.min.y) - 8.0 * u;
+            ui.painter().text(
+                egui::pos2(l.center.center().x, y),
+                egui::Align2::CENTER_BOTTOM,
+                msg,
+                bold(13.0 * u),
+                c.warning,
             );
         }
     }
@@ -385,4 +641,34 @@ impl Dashboard {
             );
         }
     }
+}
+
+/// One-line summary of active timers and the stopwatch for the clock page, e.g. `TEA 02:31 · SW 00:12.4`.
+/// Shows the three soonest running timers, then paused ones, then the stopwatch if it has a reading.
+fn ticker_text(fc: &FrameContext<'_>) -> Option<String> {
+    let mut active: Vec<&TimerView> = fc
+        .timers
+        .iter()
+        .filter(|t| matches!(t.status, TimerStatus::Running | TimerStatus::Paused))
+        .collect();
+    active.sort_by_key(|t| (t.status != TimerStatus::Running, t.remaining));
+    let mut parts: Vec<String> = active
+        .iter()
+        .take(3)
+        .map(|t| {
+            let mark = if t.status == TimerStatus::Paused {
+                " ‖"
+            } else {
+                ""
+            };
+            format!("{} {}{mark}", t.name, fmt::countdown(t.remaining))
+        })
+        .collect();
+    if active.len() > 3 {
+        parts.push(format!("+{}", active.len() - 3));
+    }
+    if fc.stopwatch.running || fc.stopwatch.paused {
+        parts.push(format!("SW {}", fmt::hms(fc.stopwatch.elapsed)));
+    }
+    (!parts.is_empty()).then(|| parts.join("  ·  "))
 }

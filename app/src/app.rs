@@ -8,10 +8,14 @@ use std::time::{Duration, Instant};
 
 use eframe::CreationContext;
 use egui::{Context, ViewportCommand};
-use focus_config::{AppConfig, ConfigStore, Theme};
-use focus_core::{ClockEngine, ClockZone, SystemTimeSource, Tick};
-use focus_ui::{Dashboard, FrameContext, RenderInfo, UiAction};
+use focus_config::{AppConfig, AppState, ConfigStore, HourFormat, Theme, TomlStore};
+use focus_core::{
+    ClockEngine, ClockWatch, ClockZone, JumpKind, Stopwatch, SystemTimeSource, Tick, TimeFormat,
+    TimerSet, WorldClock, WorldSpec,
+};
+use focus_ui::{Dashboard, FrameContext, Page, RenderInfo, UiAction};
 
+use crate::persist;
 use crate::repaint::{self, Ema, Governor, INTERACTIVE_WINDOW_S, PolicyInputs, RepaintPlan};
 
 /// Wait this long after the last change before writing the config (collapses slider drags into one write).
@@ -25,6 +29,10 @@ pub struct Startup {
     pub notice: Option<String>,
     /// Where to persist changes; `None` if no safe directory exists (settings then live in memory only).
     pub store: Option<ConfigStore>,
+    /// Validated runtime state (timers, stopwatch) from `state.toml`.
+    pub state: AppState,
+    /// Where to persist the state; `None` when there is no safe directory.
+    pub state_store: Option<TomlStore<AppState>>,
 }
 
 /// The eframe application.
@@ -34,6 +42,14 @@ pub struct FocusClockApp {
     store: Option<ConfigStore>,
     save_due: Option<Instant>,
     save_error_logged: bool,
+
+    timers: TimerSet,
+    stopwatch: Stopwatch,
+    watch: ClockWatch,
+    world: WorldClock,
+    state_store: Option<TomlStore<AppState>>,
+    state_due: Option<Instant>,
+    state_error_logged: bool,
 
     frame_interval: Ema,
     governor: Governor,
@@ -76,12 +92,48 @@ impl FocusClockApp {
 
         let engine = ClockEngine::new(Arc::new(SystemTimeSource::new()), ClockZone::System);
 
-        Self {
+        // Restart recovery (ADR-0006): rebuild timers/stopwatch from state.toml. Timers that elapsed while the app
+        // was closed come back as Elapsed (marked "missed"); the alert banner shows them until dismissed.
+        let (now, mono) = (engine.source().now_utc(), engine.source().monotonic());
+        let (timers, stopwatch, missed) = persist::restore(&startup.state, mono, now);
+        if !missed.is_empty() {
+            tracing::info!(
+                count = missed.len(),
+                "timers elapsed while the app was closed"
+            );
+        }
+
+        let specs: Vec<WorldSpec> = startup
+            .config
+            .world
+            .zones
+            .iter()
+            .map(|z| WorldSpec {
+                label: z.label.clone(),
+                zone: z.zone.clone(),
+            })
+            .collect();
+        let (world, unknown) = WorldClock::new(&specs);
+        let mut notice = startup.notice;
+        if !unknown.is_empty() {
+            tracing::warn!(?unknown, "unknown world-clock zones ignored");
+            let msg = format!("Unknown time zone(s) ignored: {}.", unknown.join(", "));
+            notice = Some(notice.map_or(msg.clone(), |n| format!("{n} {msg}")));
+        }
+
+        let mut app = Self {
             engine,
-            dashboard: Dashboard::new(startup.config, theme, startup.notice),
+            dashboard: Dashboard::new(startup.config, theme, notice),
             store: startup.store,
             save_due: None,
             save_error_logged: false,
+            timers,
+            stopwatch,
+            watch: ClockWatch::new(),
+            world,
+            state_store: startup.state_store,
+            state_due: None,
+            state_error_logged: false,
             frame_interval: Ema::default(),
             governor: Governor::default(),
             last_plan: None,
@@ -90,7 +142,11 @@ impl FocusClockApp {
             last_interaction_s: f64::NEG_INFINITY,
             last_pointer_move_s: 0.0,
             cursor_hidden: false,
+        };
+        if !missed.is_empty() {
+            app.mark_state_dirty(); // the Elapsed (missed) state must not fire again after another restart
         }
+        app
     }
 
     fn render_info(&self, plan: Option<&RepaintPlan>) -> RenderInfo {
@@ -129,7 +185,23 @@ impl FocusClockApp {
     }
 
     fn apply(&mut self, action: UiAction, ctx: &Context, fullscreen: bool) {
+        let (now, mono) = (
+            self.engine.source().now_utc(),
+            self.engine.source().monotonic(),
+        );
         match action {
+            UiAction::Timer(cmd) => {
+                // Bring the machines up to date first so the command acts on the current state.
+                self.timers.tick(now);
+                match self.timers.apply(cmd, now) {
+                    Ok(_) => self.mark_state_dirty(),
+                    Err(e) => self.dashboard.flash(e.to_string().to_uppercase()),
+                }
+            }
+            UiAction::Stopwatch(cmd) => {
+                self.stopwatch.apply(cmd, mono, now);
+                self.mark_state_dirty();
+            }
             UiAction::ToggleFullscreen => self.set_fullscreen(ctx, !fullscreen),
             UiAction::SetFullscreen(on) => self.set_fullscreen(ctx, on),
             UiAction::ConfigChanged => self.mark_dirty(),
@@ -141,6 +213,65 @@ impl FocusClockApp {
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(on));
         self.dashboard.config_mut().display.fullscreen = on;
         self.mark_dirty();
+    }
+
+    fn mark_state_dirty(&mut self) {
+        self.state_due = Some(Instant::now() + SAVE_DEBOUNCE);
+        self.state_error_logged = false;
+    }
+
+    fn flush_state(&mut self, force: bool) {
+        let Some(due) = self.state_due else { return };
+        if !force && Instant::now() < due {
+            return;
+        }
+        self.state_due = None;
+        let Some(store) = &self.state_store else {
+            return;
+        };
+        let (now, mono) = (
+            self.engine.source().now_utc(),
+            self.engine.source().monotonic(),
+        );
+        let state = persist::to_state(&self.timers, &self.stopwatch, mono, now);
+        match store.save(&state) {
+            Ok(()) => tracing::debug!("state saved"),
+            Err(e) => {
+                if !self.state_error_logged {
+                    tracing::warn!("could not save state: {e}");
+                    self.state_error_logged = true;
+                }
+            }
+        }
+    }
+
+    /// Reads both clocks once per frame: detects wall-clock jumps (ADR-0007) and advances the timers.
+    fn advance_engines(&mut self) {
+        let (now, mono) = (
+            self.engine.source().now_utc(),
+            self.engine.source().monotonic(),
+        );
+        if let Some(jump) = self.watch.observe(now, mono) {
+            self.timers.on_clock_jump(&jump);
+            let secs = jump.magnitude.as_secs();
+            tracing::warn!(kind = ?jump.kind, seconds = secs, "wall clock discontinuity");
+            self.dashboard.flash(format!(
+                "CLOCK JUMPED {} {:02}:{:02}:{:02} (SLEEP OR TIME CHANGE)",
+                if jump.kind == JumpKind::Forward {
+                    "FORWARD"
+                } else {
+                    "BACK"
+                },
+                secs / 3600,
+                (secs % 3600) / 60,
+                secs % 60
+            ));
+            self.mark_state_dirty();
+        }
+        for e in self.timers.tick(now) {
+            tracing::info!(timer = %e.name, missed = e.missed, restarted = e.restarted, "timer elapsed");
+            self.mark_state_dirty();
+        }
     }
 
     fn mark_dirty(&mut self) {
@@ -183,18 +314,27 @@ impl FocusClockApp {
 
     fn plan_next_repaint(&mut self, ctx: &Context, now_s: f64) -> RepaintPlan {
         let cfg = self.dashboard.config();
-        let tick = if cfg.clock.show_seconds {
+        // Running timers/stopwatch show seconds even when the clock itself hides them.
+        let busy = self.timers.any_running() || self.stopwatch.is_running();
+        let tick = if cfg.clock.show_seconds || busy {
             Tick::Second
         } else {
             Tick::Minute
         };
+        let mut until_next_tick = self.engine.time_until_next_tick(tick);
+        if let Some(w) = self.timers.next_wakeup(self.engine.source().now_utc()) {
+            // Wake exactly when the next timer is due (deadlines are not aligned to clock seconds).
+            until_next_tick = until_next_tick.min(w + Duration::from_millis(2));
+        }
+        let stopwatch_visible =
+            self.stopwatch.is_running() && self.dashboard.page() == Page::Stopwatch;
         let plan = repaint::plan(&PolicyInputs {
             profile: cfg.performance.profile,
             animating: self.dashboard.is_animating(),
-            show_millis: cfg.clock.show_millis && cfg.clock.show_seconds,
+            show_millis: (cfg.clock.show_millis && cfg.clock.show_seconds) || stopwatch_visible,
             interactive: self.dashboard.settings_open()
                 || now_s - self.last_interaction_s < INTERACTIVE_WINDOW_S,
-            until_next_tick: self.engine.time_until_next_tick(tick),
+            until_next_tick,
             cap_fps: self.governor.cap_fps(),
         });
         if plan.continuous
@@ -217,7 +357,25 @@ impl eframe::App for FocusClockApp {
         self.track_input(&ctx, now_s);
         self.track_frame_time(&ctx);
 
+        self.advance_engines();
         let clock = self.engine.snapshot();
+        let (now, mono) = (clock.utc, self.engine.source().monotonic());
+        let timer_views = self.timers.views(now);
+        let stopwatch_view = self.stopwatch.view(mono);
+        let world_rows = if self.dashboard.page() == Page::World {
+            let cfg = &self.dashboard.config().clock;
+            self.world.rows(
+                now,
+                self.engine.zone(),
+                TimeFormat {
+                    hour12: matches!(cfg.hour_format, HourFormat::H12),
+                    seconds: cfg.show_seconds,
+                    millis: false,
+                },
+            )
+        } else {
+            Vec::new()
+        };
         let info = self.render_info(self.last_plan.as_ref());
         let actions = self.dashboard.show(
             ui,
@@ -225,6 +383,9 @@ impl eframe::App for FocusClockApp {
                 clock: &clock,
                 render: &info,
                 fullscreen,
+                timers: &timer_views,
+                stopwatch: &stopwatch_view,
+                world: &world_rows,
             },
         );
         for action in actions {
@@ -233,7 +394,8 @@ impl eframe::App for FocusClockApp {
 
         self.update_cursor(&ctx, now_s, fullscreen);
         self.flush_config(false);
-        if let Some(due) = self.save_due {
+        self.flush_state(false);
+        for due in [self.save_due, self.state_due].into_iter().flatten() {
             ctx.request_repaint_after(due.saturating_duration_since(Instant::now()));
         }
         self.last_plan = Some(self.plan_next_repaint(&ctx, now_s));
@@ -245,6 +407,8 @@ impl eframe::App for FocusClockApp {
 
     fn on_exit(&mut self) {
         self.flush_config(true);
+        self.state_due = Some(Instant::now()); // always write the final state on exit
+        self.flush_state(true);
         tracing::info!("focus-clock exiting");
     }
 }

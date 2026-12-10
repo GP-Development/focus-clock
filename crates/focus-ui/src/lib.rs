@@ -15,12 +15,14 @@ pub mod actions;
 pub mod dashboard;
 pub mod fmt;
 pub mod layout;
+pub mod page;
 pub mod panels;
 pub mod style;
 pub mod widgets;
 
 pub use actions::{RenderInfo, UiAction};
 pub use dashboard::{Dashboard, FrameContext};
+pub use page::Page;
 pub use style::UiColors;
 
 use focus_config::Theme;

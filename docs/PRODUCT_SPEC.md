@@ -34,10 +34,10 @@ Typography: JetBrains Mono (OFL), bundled. See [UI_UX.md](UI_UX.md).
 
 | # | Module | Scope | Status |
 |---|---|---|---|
-| 1 | **Clock engine** | 12/24 h; seconds; optional ms; date + weekday; time-zone info; multiple zones; UTC reference; day & year progression; DST awareness | **[PART]** 12/24 h, seconds, ms, date/weekday, zone offset, UTC reference, day & year progress, DST-correct day length, injectable time — done. Multiple zones: engine supports `ClockZone::Iana`; UI/config for lists is [PLAN] (M3) |
-| 2 | **Countdown timers** | Many concurrent timers, names, presets, pause/resume/reset, completion notification, recurring, persistence & recovery | **[PLAN]** M2 |
-| 3 | **Stopwatch** | Start/pause/resume/reset, laps, splits, ms precision, session history | **[PLAN]** M2 |
-| 4 | **World clock** | Configurable cities, IANA zones, UTC offsets, day/night indicator, difference from local | **[PLAN]** M3 |
+| 1 | **Clock engine** | 12/24 h; seconds; optional ms; date + weekday; time-zone info; multiple zones; UTC reference; day & year progression; DST awareness | **[PART]** 12/24 h, seconds, ms, date/weekday, zone offset, UTC reference, day & year progress, DST-correct day length, injectable time — done. multiple zones (world clock page) and wall-clock jump/sleep detection — done (M3) |
+| 2 | **Countdown timers** | Many concurrent timers, names, presets, pause/resume/reset, completion notification, recurring, persistence & recovery | **[PART]** all of it except audio/OS-toast notification: ≤ 16 timers, names, config presets, pause/resume/reset, repeat (once / n times / forever), visual alert on every page, persistence with "missed while away" recovery. Audio/toast: [PLAN] (needs a dependency or `unsafe`; ADR-0006) |
+| 3 | **Stopwatch** | Start/pause/resume/reset, laps, splits, ms precision, session history | **[IMPL]** M2 — centisecond display, millisecond state, ≤ 200 laps with best/worst, ≤ 50-session history, survives restart |
+| 4 | **World clock** | Configurable cities, IANA zones, UTC offsets, day/night indicator, difference from local | **[PART]** M3 — zones configured in `config.toml` (≤ 12), offsets, difference from local, day shift, day/night strip, DST flag. In-app editing of the list: [PLAN] |
 | 5 | **Focus mode** | Pomodoro intervals, short/long breaks, daily goal, history, statistics, distraction-free presentation | **[PLAN]** M4 |
 | 6 | **ASCII engine** | Static compositions, animated art, procedural visuals, density controls, palettes, box drawing, luminance→char, configurable resolution | **[PART]** ramps, grids, box drawing, progress bars, animated procedural orbit scene, static banner — done. User-selectable palettes/resolution UI: [PLAN] |
 | 7 | **Scene engine** | Multiple environments, animated backgrounds, starfields, grids, particles, astronomical views | **[PART]** one GPU background scene (haze/stars/grid) + one ASCII scene. Scene switching, particles: [PLAN] |
@@ -57,14 +57,17 @@ Typography: JetBrains Mono (OFL), bundled. See [UI_UX.md](UI_UX.md).
 7. Performance profiles Ambient / Standard / High refresh / Dynamic; idle ≈ one wake per second when nothing animates.
 8. Config persisted; corrupt config recovered; everything documented.
 
-## 5. Keyboard map (Milestone 1)
+## 5. Keyboard map (Milestones 1–3)
 
 | Key | Action |
 |---|---|
 | `F11` / `Alt+Enter` | Toggle fullscreen ↔ window |
 | `F1` / `S` | Toggle settings overlay |
 | `Esc` | Close overlay; otherwise leave fullscreen |
-| `Tab` / `Shift+Tab`, arrows, `Space`/`Enter` | Navigate and activate settings controls |
+| `Tab` / `Shift+Tab` | Switch page: Clock → Timers → Stopwatch → World (while the settings overlay is open: navigate its controls) |
+| Timers page: `↑↓` `Space` `R` `Del` `N` `1`–`9` | Select · start/pause/resume · reset · remove · new timer · start preset |
+| Stopwatch page: `Space` `L` `R` | Start/pause · lap · reset |
+| `Enter` | Dismiss an elapsed-timer alert (any page) |
 | `P` | Cycle performance profile |
 | `A` / `T` / `H` | Toggle ASCII panel / telemetry panel / key hints |
 | `F3` | Toggle diagnostics HUD |

@@ -1,19 +1,58 @@
-//! Loading and atomically saving `config.toml` in a per-user directory (ADR-0003).
+//! Loading and atomically saving TOML documents (`config.toml`, `state.toml`) in a per-user directory
+//! (ADR-0003; generalised to [`TomlStore`] in ADR-0006).
 
 use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use crate::schema::{AppConfig, Correction};
 
 /// File name of the configuration document.
 pub const CONFIG_FILE: &str = "config.toml";
-const TEMP_FILE: &str = "config.toml.tmp";
-const CORRUPT_FILE: &str = "config.toml.corrupt";
 
 /// Largest config file we will read (256 KiB). Real files are < 1 KiB.
 pub const MAX_CONFIG_BYTES: u64 = 256 * 1024;
+
+/// A TOML document type that [`TomlStore`] can load and save.
+///
+/// Implementations must be **total and defensive**: `parse` receives untrusted text (already size-capped and valid
+/// UTF-8) and must return only validated values.
+pub trait Document: Sized + Default {
+    /// File name inside the store directory (a fixed constant: file names are never user-controlled).
+    const FILE: &'static str;
+    /// Noun used in user-facing notices, e.g. `"Config"`.
+    const LABEL: &'static str;
+    /// Largest file that will be read, in bytes.
+    const MAX_BYTES: u64;
+
+    /// Leniently parses and validates `text`.
+    ///
+    /// # Errors
+    /// The parser's message if the text is not syntactically valid.
+    fn parse(text: &str) -> Result<(Self, Vec<Correction>), String>;
+
+    /// Serialises to TOML text.
+    ///
+    /// # Errors
+    /// The serialiser's message on failure.
+    fn render(&self) -> Result<String, String>;
+}
+
+impl Document for AppConfig {
+    const FILE: &'static str = CONFIG_FILE;
+    const LABEL: &'static str = "Config";
+    const MAX_BYTES: u64 = MAX_CONFIG_BYTES;
+
+    fn parse(text: &str) -> Result<(Self, Vec<Correction>), String> {
+        Self::from_toml_str(text)
+    }
+
+    fn render(&self) -> Result<String, String> {
+        self.to_toml_string()
+    }
+}
 
 /// Errors from [`ConfigStore`].
 #[derive(Debug)]
@@ -72,44 +111,51 @@ pub enum LoadOutcome {
     },
 }
 
-/// Result of [`ConfigStore::load`]: always carries a usable, validated config.
+/// Result of [`TomlStore::load`]: always carries a usable, validated document.
 #[derive(Debug, Clone, PartialEq)]
-pub struct LoadReport {
-    /// The configuration to use.
-    pub config: AppConfig,
+pub struct LoadReport<D = AppConfig> {
+    /// The document to use.
+    pub value: D,
     /// What happened.
     pub outcome: LoadOutcome,
     /// Values that were repaired.
     pub corrections: Vec<Correction>,
 }
 
-impl LoadReport {
+impl<D: Document> LoadReport<D> {
     /// A short user-facing notice if something went wrong, else `None`.
     #[must_use]
     pub fn notice(&self) -> Option<String> {
+        let label = D::LABEL;
         match &self.outcome {
             LoadOutcome::Recovered { reason, .. } => Some(format!(
-                "Config was unreadable and has been reset ({reason}). The old file was kept as {CORRUPT_FILE}."
+                "{label} was unreadable and has been reset ({reason}). The old file was kept as {}.corrupt.",
+                D::FILE
             )),
             LoadOutcome::Unreadable { reason } => Some(format!(
-                "Config could not be read ({reason}); using defaults."
+                "{label} could not be read ({reason}); using defaults."
             )),
             _ if !self.corrections.is_empty() => Some(format!(
-                "{} config value(s) were repaired.",
-                self.corrections.len()
+                "{} {} value(s) were repaired.",
+                self.corrections.len(),
+                label.to_lowercase()
             )),
             _ => None,
         }
     }
 }
 
-/// Reads and writes the configuration in one directory.
+/// The store for `config.toml`.
+pub type ConfigStore = TomlStore<AppConfig>;
+
+/// Reads and writes one kind of [`Document`] in one directory.
 #[derive(Debug, Clone)]
-pub struct ConfigStore {
+pub struct TomlStore<D> {
     dir: PathBuf,
+    _doc: PhantomData<fn() -> D>,
 }
 
-impl ConfigStore {
+impl<D: Document> TomlStore<D> {
     /// Creates a store rooted at `dir` (not created until the first save).
     ///
     /// # Errors
@@ -119,21 +165,33 @@ impl ConfigStore {
         if !dir.is_absolute() {
             return Err(StoreError::NotAbsolute(dir));
         }
-        Ok(Self { dir })
+        Ok(Self {
+            dir,
+            _doc: PhantomData,
+        })
     }
 
-    /// Full path of `config.toml`.
+    /// Full path of the document file.
     #[must_use]
     pub fn path(&self) -> PathBuf {
-        self.dir.join(CONFIG_FILE)
+        self.dir.join(D::FILE)
     }
 
-    /// Loads the configuration. Never fails: problems yield defaults plus an explanatory [`LoadOutcome`].
+    fn temp_name() -> String {
+        format!("{}.tmp", D::FILE)
+    }
+
+    fn corrupt_name() -> String {
+        format!("{}.corrupt", D::FILE)
+    }
+
+    /// Loads the document. Never fails: problems yield defaults plus an explanatory [`LoadOutcome`].
     #[must_use]
-    pub fn load(&self) -> LoadReport {
+    pub fn load(&self) -> LoadReport<D> {
         let path = self.path();
+        let max = D::MAX_BYTES;
         let fallback = |outcome| LoadReport {
-            config: AppConfig::default(),
+            value: D::default(),
             outcome,
             corrections: Vec::new(),
         };
@@ -150,34 +208,33 @@ impl ConfigStore {
                     reason: "not a regular file".to_owned(),
                 });
             }
-            Ok(meta) if meta.len() > MAX_CONFIG_BYTES => {
-                return self.recover(format!("file larger than {MAX_CONFIG_BYTES} bytes"));
+            Ok(meta) if meta.len() > max => {
+                return self.recover(format!("file larger than {max} bytes"));
             }
             Ok(_) => {}
         }
 
         // Read at most MAX+1 bytes so a file that grows between the check and the read cannot exhaust memory.
         let mut bytes = Vec::new();
-        let read = fs::File::open(&path)
-            .and_then(|f| f.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes));
+        let read = fs::File::open(&path).and_then(|f| f.take(max + 1).read_to_end(&mut bytes));
         if let Err(e) = read {
             return fallback(LoadOutcome::Unreadable {
                 reason: e.to_string(),
             });
         }
-        if bytes.len() as u64 > MAX_CONFIG_BYTES {
-            return self.recover(format!("file larger than {MAX_CONFIG_BYTES} bytes"));
+        if bytes.len() as u64 > max {
+            return self.recover(format!("file larger than {max} bytes"));
         }
         let Ok(text) = String::from_utf8(bytes) else {
             return self.recover("not valid UTF-8".to_owned());
         };
-        match AppConfig::from_toml_str(&text) {
-            Ok((config, corrections)) => {
+        match D::parse(&text) {
+            Ok((value, corrections)) => {
                 for c in &corrections {
-                    tracing::warn!("config: {}: {}", c.field, c.note);
+                    tracing::warn!("{}: {}: {}", D::FILE, c.field, c.note);
                 }
                 LoadReport {
-                    config,
+                    value,
                     outcome: LoadOutcome::Loaded,
                     corrections,
                 }
@@ -190,18 +247,18 @@ impl ConfigStore {
     }
 
     /// Moves the bad file aside (replacing any previous quarantine) and reports defaults.
-    fn recover(&self, reason: String) -> LoadReport {
-        let corrupt = self.dir.join(CORRUPT_FILE);
+    fn recover(&self, reason: String) -> LoadReport<D> {
+        let corrupt = self.dir.join(Self::corrupt_name());
         let quarantined_to = match fs::rename(self.path(), &corrupt) {
             Ok(()) => Some(corrupt),
             Err(e) => {
-                tracing::warn!("could not quarantine bad config: {e}");
+                tracing::warn!("could not quarantine bad {}: {e}", D::FILE);
                 None
             }
         };
-        tracing::warn!("config unreadable ({reason}); using defaults");
+        tracing::warn!("{} unreadable ({reason}); using defaults", D::FILE);
         LoadReport {
-            config: AppConfig::default(),
+            value: D::default(),
             outcome: LoadOutcome::Recovered {
                 reason,
                 quarantined_to,
@@ -210,14 +267,14 @@ impl ConfigStore {
         }
     }
 
-    /// Atomically writes `config`: temp file in the same directory, fsync, rename over the target.
+    /// Atomically writes `doc`: temp file in the same directory, fsync, rename over the target.
     ///
     /// # Errors
     /// [`StoreError::Io`] on filesystem failure, [`StoreError::Serialize`] if serialisation fails.
-    pub fn save(&self, config: &AppConfig) -> Result<(), StoreError> {
-        let text = config.to_toml_string().map_err(StoreError::Serialize)?;
+    pub fn save(&self, doc: &D) -> Result<(), StoreError> {
+        let text = doc.render().map_err(StoreError::Serialize)?;
         fs::create_dir_all(&self.dir)?;
-        let tmp = self.dir.join(TEMP_FILE);
+        let tmp = self.dir.join(Self::temp_name());
         {
             let mut f = fs::File::create(&tmp)?;
             f.write_all(text.as_bytes())?;

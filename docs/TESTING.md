@@ -41,9 +41,26 @@ Windows type-check from Linux (catches `cfg(windows)` mistakes; does not link or
 | Shader validity (WGSL parse + validate) and uniform layout size | `focus-renderer` (naga, no GPU) | [IMPL] |
 | Repaint/performance-profile policy | `app/src/repaint.rs` unit tests | [IMPL] |
 | Directory resolution/validation | `focus-platform` unit tests | [IMPL] |
-| Timers, stopwatch, focus state machines | — | [PLAN] M2/M4 |
+| Timer state machine (deadline maths, pause/resume, repeat, missed, limits, clock-jump policy, restore of hostile records) | `focus-core::timer` unit tests with `ManualTimeSource` | [IMPL] M2 |
+| Duration parsing (valid shapes, malformed/hostile/overflow input) | `focus-core::timer` | [IMPL] M2 |
+| Stopwatch (monotonic, laps, caps, history ring, restore) | `focus-core::stopwatch` | [IMPL] M2 |
+| Wall-clock jump / sleep detection | `focus-core::watch` | [IMPL] M3 |
+| World clock (offsets, DST gaps between zones, day shift, day/night, hostile names) | `focus-core::world` | [IMPL] M3 |
+| **DST / time-zone properties over every bundled zone** (progress identities, day length 22–26 h, offset range, 1 s steps, world-row consistency; fixed-seed generator, no proptest crate) | `focus-core/tests/dst_properties.rs` | [IMPL] M3 |
+| `state.toml` schema, per-entry leniency, clamping, caps | `focus-config::state` unit tests | [IMPL] M2 |
+| Generic store for `state.toml` (round trip, quarantine isolation from config, size cap) | `focus-config/tests/store.rs` (`state_store`) | [IMPL] M2 |
+| Core ⇄ disk mapping, restart recovery through real TOML text | `app/src/persist.rs` tests | [IMPL] M2 |
+| UI pure logic (page cycling, countdown/stopwatch formatting, form validation, selection, best/worst lap, day tags) | `focus-ui` unit tests | [IMPL] M2/M3 |
+| Focus state machine | — | [PLAN] M4 |
 | Rendering initialisation (real device) | manual §5; automated headless GPU test **[PLAN]** (needs lavapipe/WARP in CI) | [MANUAL] |
 | Window lifecycle, display changes, sleep/resume | manual §6 | [MANUAL] |
+
+### Linux visual run for M2/M3 (what was actually exercised)
+
+Under Xvfb + llvmpipe (`VK_ICD_FILENAMES=…/lvp_icd.json`, `--windowed`, isolated `FOCUS_CLOCK_CONFIG_DIR`) with
+`xdotool`: Tab through all four pages; `1`/`4` presets; `N` + typed name/duration + Enter; Space start; stopwatch Space/L;
+timer elapsing live (banner, Enter dismisses); app quit with a running timer, restarted after it expired → "ELAPSED WHILE
+AWAY" banner; `state.toml` inspected. Screenshots were reviewed by eye; there is no automated image comparison.
 
 ## 4. Rendering verification
 
@@ -62,7 +79,7 @@ Windows type-check from Linux (catches `cfg(windows)` mistakes; does not link or
 - [ ] Idle CPU in Ambient profile is near zero (Task Manager).
 - [ ] Corrupt `config.toml` (write garbage) → app starts, shows recovery notice, `config.toml.corrupt` exists.
 
-## 6. Windows-specific manual checklist (not automatable in M1)
+## 6. Windows-specific manual checklist (not automatable; **none of it has been run yet**)
 
 - [ ] Borderless fullscreen on primary and secondary monitors; no taskbar flash.
 - [ ] Change display resolution / scaling (100 %→150 %) while running: layout adapts, no crash, text crisp.
@@ -70,6 +87,11 @@ Windows type-check from Linux (catches `cfg(windows)` mistakes; does not link or
 - [ ] Sleep and resume: clock shows correct time immediately; animation resumes.
 - [ ] Change system time and time zone while running: digits and day-progress follow within 1 s.
 - [ ] Cross a DST change (use a test VM or set the clock near the transition): day progress stays continuous.
+- [ ] **(M2/M3)** Start a 2-minute timer, sleep the PC for 3 minutes, resume: a pulsing "ELAPSED" banner appears and the timer is marked *missed*; the clock-jump message appears; the stopwatch did **not** count the sleep.
+- [ ] **(M2)** Start a timer, set the system clock back 1 hour: the timer's remaining time is unchanged (±1 s). Set it forward past the deadline: the timer fires as *missed*.
+- [ ] **(M2)** Close the app with a running timer and a running stopwatch, reopen after the deadline: one "ELAPSED WHILE AWAY" alert, stopwatch advanced by the time away.
+- [ ] **(M3)** World page: offsets and day shift match a trusted reference for at least London, New York, Kolkata (+05:30) and Sydney on a date near a DST change.
+- [ ] **(M2)** `%APPDATA%\FocusClock\state.toml` is written and replaced atomically (no stray `.tmp` after exit); a hand-corrupted file is moved to `state.toml.corrupt` and the app still starts.
 - [ ] GPU backends: `WGPU_BACKEND=dx12` and `=vulkan` both render; remote-desktop (RDP) session starts (falls back to WARP/GL).
 
 ## 7. Performance testing

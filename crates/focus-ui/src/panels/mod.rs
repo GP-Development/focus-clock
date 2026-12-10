@@ -4,4 +4,7 @@ pub mod ascii;
 pub mod clock;
 pub mod settings;
 pub mod status;
+pub mod stopwatch;
 pub mod telemetry;
+pub mod timers;
+pub mod world;

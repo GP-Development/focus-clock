@@ -39,7 +39,19 @@ control is reachable by keyboard; (4) no default-looking widgets; (5) security-r
 
 ## 4. Interaction
 
-* **Keyboard:** see [PRODUCT_SPEC.md](PRODUCT_SPEC.md) §5. Shortcuts are ignored while a text field has focus (none in M1).
+* **Keyboard:** see [PRODUCT_SPEC.md](PRODUCT_SPEC.md) §5. Shortcuts are ignored while a text field has focus (the
+  timer name/duration fields); `Esc` leaves the field first.
+* **Pages (M2/M3):** `Tab` / `Shift+Tab` (or the tabs in the status bar) switch the centre area between CLOCK, TIMERS,
+  STOPWATCH and WORLD. The side columns, hint bar and settings overlay stay as on the clock page.
+  * *Timers:* `↑/↓` select · `Space` start/pause/resume (or dismiss when elapsed) · `R` reset · `Del`/`Backspace` remove ·
+    `N` new timer (name field, `Tab` to the duration field, `Enter` adds) · `1`–`9` start preset *n* · `Enter` dismisses alerts.
+    Durations: `25:00`, `1:30:00`, `90s`, `5m`, `1h30m`, or bare minutes.
+  * *Stopwatch:* `Space` start/pause · `L` lap · `R` reset (archives the run in the session history).
+  * *World:* read-only; zones come from `[world]` in `config.toml`.
+* **Alerts:** an elapsed timer shows a pulsing banner under the status bar on *every* page until dismissed (`Enter` or click).
+  With `effects.animation_speed = 0` the banner is static (no pulse). A running timer/stopwatch is summarised on the clock
+  page in a ticker line under the clock (`TEA 02:44 · FOCUS 24:44 · SW 00:00:09`).
+* Keyboard focus is dropped outside text fields so that egui's Tab/arrow focus navigation cannot swallow the shortcuts.
 * **Focus navigation** in settings uses egui's native Tab order; the focused control has a visible 2 px accent outline.
 * **Mouse:** double-click empty space = toggle fullscreen; gear button = settings; hover shows tooltips on controls.
 * **Cursor** hides after `display.hide_cursor_after_secs` of inactivity while fullscreen and reappears on movement.

@@ -10,7 +10,10 @@ executes no user-supplied code**. Remaining attack surface:
 
 | Asset / entry point | Threat | Control |
 |---|---|---|
-| `config.toml` (and future `state.toml`, themes) | malformed/oversized/malicious file → crash, memory exhaustion, bad values | size cap 256 KiB, strict serde parse, post-parse validation/clamping, quarantine on failure, no `unsafe`, no path fields read from the file |
+| `config.toml`, `state.toml` (and future themes) | malformed/oversized/malicious file → crash, memory exhaustion, bad values, terminal/UI injection through names | size cap 256 KiB, strict serde parse, post-parse validation/clamping, list caps, control characters stripped from every displayed string, quarantine on failure, no `unsafe`, no path fields read from the file |
+| User-typed timer name / duration | oversized or odd input → panic, overflow, UI garbage | `char_limit` on fields; `parse_duration` is total, ≤ 32 ASCII bytes, checked arithmetic; names sanitised in UI-facing core |
+| `[[world.zones]]` names from config | path-like or hostile zone names (`../../etc/passwd`) | shape check (`[A-Za-z0-9/_+-]`, ≤ 64 bytes, no empty/`.`/`..` segment) in config, then lookup **only** in the bundled tz database (never a filesystem path) |
+| Wall-clock changes / sleep | timers gain or lose time; stale state | `ClockWatch` + documented policy (ADR-0007); stopwatch is monotonic |
 | Per-user directory path | env-var hijack / relative path → writes in unexpected place | path must be absolute; only fixed file names joined (no user-controlled file names); `FOCUS_CLOCK_CONFIG_DIR` override documented |
 | Config writes | partial write on crash, symlink races | write temp in same dir + atomic rename; no following of user-supplied paths |
 | Dependencies (supply chain) | malicious/vulnerable crate | minimal set, workspace-pinned, `Cargo.lock` committed, `cargo audit` + `cargo deny` (advisories, licences, bans, sources = crates.io only), `--locked` builds |
@@ -70,7 +73,22 @@ device directly. A plugin system requires a dedicated threat-model update and AD
 | `cargo deny check` (v0.22.3, 2026-12-10, after jiff switch, no advisory ignores) | advisories ok, bans ok, licenses ok, sources ok. First run failed `bans` on path-only workspace deps (false positive); fixed with `allow-wildcard-paths = true`. Duplicate transitive versions are warnings only |
 | Removed `iana-time-zone` (ADR-0005 follow-up): zone label now read from jiff's `TimeZone::system().iana_name()` | One fewer dependency and one fewer OS-facing read path (`focus-platform` is now `std` + `tracing` only). The label is shown in the UI, so it is still validated (ASCII alnum and `/ _ - +`, ≤ 64 bytes, else `LOCAL`); validator moved to `focus-core` with a unit test covering empty, whitespace, newline, `../`, over-length, `;` and non-ASCII input. Checked by probing the real system-zone path with `TZ=Pacific/Auckland`, `TZ=Europe/London` and a hostile `TZ=Bad Zone;x` → `Pacific/Auckland`, `Europe/London`, `LOCAL` (probe code reverted, not committed) |
 | `cargo audit` / `cargo deny check` (2026-12-10, after removing iana-time-zone, 351 packages; tools freshly installed with `cargo install --locked`) | audit: exit 0, no vulnerabilities, no warnings. deny: advisories ok, bans ok, licenses ok, sources ok (one cosmetic "unmatched license allowance" note for `LicenseRef-UFL-1.0`, not an error) |
-| Runtime check | App ran under Xvfb with software Vulkan; no network sockets are opened by the code (no network crates). Not yet checked with a Windows firewall/Procmon |
+| Runtime check (M1) | App ran under Xvfb with software Vulkan; no network sockets are opened by the code (no network crates). Not yet checked with a Windows firewall/Procmon |
+
+### M2 / M3 (timers, stopwatch, world clock) — security steps taken
+
+| Step | Result |
+|---|---|
+| **No new dependencies** (`Cargo.toml`/`Cargo.lock` unchanged), no network code, no `unsafe` | ✔ `git diff` shows no manifest change; `unsafe_code = forbid` still compiler-enforced. No property-testing crate was added either: the DST property tests use a fixed-seed xorshift generator, so they are deterministic and add no supply-chain surface |
+| New file surface: `state.toml` | Same controls as `config.toml` via the shared `TomlStore<D>`: absolute directory only, fixed file name (never user-controlled), 256 KiB read cap (reads at most cap+1 bytes), UTF-8 check, quarantine to `state.toml.corrupt`, atomic temp-file + rename. Tests: round trip, quarantine (and that `config.toml` is untouched by state corruption), oversize rejection, relative directory refused |
+| `state.toml` content treated as untrusted at **two** layers | `focus-config::state` (per-entry lenient parse, names sanitised, numbers clamped, ≤ 16 timers / 200 laps / 50 history, duplicate ids dropped, ≤ 1000 entries examined) and again in `focus-core` `TimerSet::restore` / `Stopwatch::restore` (clamps durations, repeat counts, drops out-of-range instants, forces lap totals non-decreasing). Hostile-record tests exist at both layers, including `i64::MAX`/`MIN` timestamps, `u64::MAX` durations, 10 000 laps, control characters in names. Verified that TOML integers above `i64::MAX` are a *syntax* error and therefore quarantine the whole file |
+| Config surface added: `[world]`, `[timers]` | Zone names shape-checked (rejects `../`, empty segments, control chars, > 64 bytes), labels/preset names cleaned (control characters removed, length-capped), lists capped (12 / 12), preset seconds clamped to 1..=359 999. Existence of a zone is decided against the **bundled** tz database only, so a config value can never cause a filesystem lookup. Tests: hostile zones, label injection (`ESC[31m`), flood of 100 entries |
+| Typed input | `parse_duration` tested against 20+ malformed/hostile strings (non-ASCII digits, signs, 500-char input, overflow-sized numbers) |
+| Arithmetic | Timer/stopwatch arithmetic is saturating or checked everywhere (`checked_add`, `saturating_*`); `Timestamp::MIN/MAX` and `u64::MAX` inputs are covered by tests; no panics on extreme clocks (also for `ClockWatch`) |
+| Panics outside tests | None added: `unwrap`/`expect` remain clippy-denied; `cargo clippy --workspace --all-targets -- -D warnings` passes with no `#[allow]` added to library code |
+| Time-zone data | The M3 DST property tests run over **every zone in the bundled database** (≥ 300), around every transition 2024–2028 and at 150 pseudo-random instants per zone; mutation-checked (tightening an assertion made them fail) |
+| Deferred on security grounds | Native Windows power/time-change events (needs `windows` crate + `unsafe` FFI — ADR-0007) and audio/toast notifications (new dependencies — ADR-0006) were **not** added; each requires its own ADR and threat review |
+| Not verified | See §"Verification" in CLAUDE.md: no Windows firewall/Procmon check yet; `state.toml` permissions inherit the per-user directory's ACLs (not changed) |
 
 ## 7. Reporting
 

@@ -84,10 +84,15 @@ OS/winit events ─► egui input ─► Dashboard::show ─► UiAction ─► 
                                        │
                                        ▼
                        focus-renderer callbacks (prepare → paint)
+
+Each frame, before drawing:  ClockWatch.observe → TimerSet.on_clock_jump · TimerSet.tick → TimerEvents · build read-only
+TimerView / StopwatchView / WorldRow lists → FrameContext.   UiAction::Timer / ::Stopwatch commands are executed by the
+shell against the focus-core engines and persisted to state.toml (debounced, atomic).
 ```
 
-`UiAction` is the *only* channel from UI to side effects. Future engines (timers, focus) will add
-`EngineEvent`s flowing the opposite way (e.g. `TimerElapsed`), consumed once per frame; no background threads are
+`UiAction` is the *only* channel from UI to side effects; timer/stopwatch changes travel as `UiAction::Timer(cmd)` /
+`UiAction::Stopwatch(cmd)` and are executed by the shell against `focus-core` engines. Engines report back through
+`TimerEvent`s from `tick`, consumed once per frame, and through read-only `*View` structs. No background threads are
 required until audio/notifications need them.
 
 ## 6. Time and frame scheduling
@@ -107,8 +112,11 @@ See [PERFORMANCE.md](PERFORMANCE.md) for the profile table and [RENDERING.md](RE
 * One TOML file `config.toml` under the per-user config directory (`%APPDATA%\FocusClock\` on Windows).
 * Writes are atomic (write temp file in the same directory → `rename`), debounced to ≥500 ms after the last change.
 * Reads are size-capped (256 KiB), parsed with serde (`#[serde(default)]` so older/newer files load), then validated.
-* Planned runtime state (timers, focus history) goes to a separate `state.toml` so a corrupt state file never loses
-  user preferences, and vice-versa. See [DATA_MODEL.md](DATA_MODEL.md).
+* Runtime state (timers, stopwatch; later focus history) lives in a separate `state.toml` so a corrupt state file never
+  loses user preferences, and vice-versa. Both files go through the generic `TomlStore<D: Document>` (ADR-0006).
+  See [DATA_MODEL.md](DATA_MODEL.md).
+* On start-up the shell restores timers/stopwatch from `state.toml` (`app/src/persist.rs`); elapsed-while-closed timers
+  raise a "missed" alert. State is written debounced after changes and once more on exit.
 
 ## 8. Threading model
 
@@ -119,8 +127,9 @@ UI thread; never touch egui from another thread except `Context::request_repaint
 
 | Feature | Crate / module | Hook |
 |---|---|---|
-| Countdown timers, stopwatch, focus sessions | `focus-core::{timer,stopwatch,focus}` | Deadline-based state machines driven by `TimeSource`; UI panels in `focus-ui::panels` |
-| World clock | `focus-core::clock` already supports `ClockZone::Iana` | New panel + config list of zones |
+| Countdown timers, stopwatch **[IMPL]**; focus sessions **[PLAN]** | `focus-core::{timer,stopwatch}` (`focus` in M4) | Deadline-based state machines driven by `TimeSource`; UI panels in `focus-ui::panels::{timers,stopwatch}` |
+| World clock **[IMPL]** | `focus-core::world` on top of `ClockZone::Iana` | `focus-ui::panels::world`; zone list in `config.toml` `[world]` |
+| Clock jump / resume detection **[IMPL]** | `focus-core::watch` | Native Windows power events **[PLAN]** (ADR-0007) |
 | Scenes | `focus-ascii::scenes` (CPU) and `focus-renderer` passes (GPU) | `Scene` selection in config |
 | Post-processing (bloom, CRT) | `focus-renderer` | Offscreen UI target; see [RENDERING.md](RENDERING.md) §7 |
 | Layout engine | `focus-ui::layout` | Replaces the fixed M1 column layout |
