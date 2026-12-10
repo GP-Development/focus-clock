@@ -207,7 +207,7 @@ pub fn draw_hints(painter: &Painter, rect: Rect, page: Page, colors: &UiColors, 
         }
         Page::Stopwatch => "SPACE START/PAUSE   L LAP   R RESET   ",
         Page::Focus => "SPACE START/PAUSE   N SKIP   R STOP   Z ZEN VIEW   ",
-        Page::World => "",
+        Page::World | Page::Sky => "",
     };
     let long = format!(
         "TAB PAGE   {page_keys}F11 FULLSCREEN   F1 SETTINGS   P PROFILE   C THEME   A ASCII   T TELEMETRY   H HINTS   F3 DIAGNOSTICS   ESC BACK   CTRL+Q QUIT"

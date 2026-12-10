@@ -282,6 +282,38 @@ pub struct AsciiConfig {
     pub ramp: RampChoice,
 }
 
+/// Longest observer-location name, in characters.
+pub const MAX_LOCATION_NAME_CHARS: usize = 32;
+
+/// `[location]` — the observer's position for the SKY page (M7, ADR-0012).
+///
+/// **Manual entry only**: the application never looks a location up (no network, no OS geolocation). The default is
+/// "not set", so a fresh install knows nothing about where the user is. The coordinates stay on the machine in
+/// `config.toml`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocationConfig {
+    /// Master switch; `false` (default) means the SKY page asks the user to set a location.
+    pub enabled: bool,
+    /// Display name, e.g. `LONDON` (≤ 32 characters, no control characters). Optional.
+    pub name: String,
+    /// Latitude in degrees, north positive, `-90..=90`.
+    pub latitude: f64,
+    /// Longitude in degrees, east positive, `-180..=180`.
+    pub longitude: f64,
+}
+
+impl Default for LocationConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            name: String::new(),
+            latitude: 0.0,
+            longitude: 0.0,
+        }
+    }
+}
+
 /// Most world-clock entries kept.
 pub const MAX_WORLD_ZONES: usize = 12;
 /// Most timer presets kept.
@@ -434,6 +466,8 @@ pub struct AppConfig {
     pub layout: LayoutConfig,
     /// World clock section.
     pub world: WorldConfig,
+    /// Observer location for the SKY page (M7).
+    pub location: LocationConfig,
     /// Timers section.
     pub timers: TimersConfig,
     /// Focus mode section.
@@ -454,6 +488,7 @@ impl Default for AppConfig {
             ascii: AsciiConfig::default(),
             layout: LayoutConfig::default(),
             world: WorldConfig::default(),
+            location: LocationConfig::default(),
             timers: TimersConfig::default(),
             focus: FocusConfig::default(),
         }
@@ -470,7 +505,7 @@ pub struct Correction {
 }
 
 /// Top-level keys this build understands (others are ignored, for forward compatibility).
-const KNOWN_KEYS: [&str; 13] = [
+const KNOWN_KEYS: [&str; 14] = [
     "schema_version",
     "theme",
     "display",
@@ -482,6 +517,7 @@ const KNOWN_KEYS: [&str; 13] = [
     "ascii",
     "layout",
     "world",
+    "location",
     "timers",
     "focus",
 ];
@@ -530,6 +566,7 @@ impl AppConfig {
         cfg.ascii = section(&table, "ascii", &mut corrections);
         cfg.layout = section(&table, "layout", &mut corrections);
         cfg.world = section(&table, "world", &mut corrections);
+        cfg.location = section(&table, "location", &mut corrections);
         cfg.timers = section(&table, "timers", &mut corrections);
         cfg.focus = section(&table, "focus", &mut corrections);
 
@@ -673,6 +710,7 @@ impl AppConfig {
         );
         self.layout.validate(&mut out);
         validate_world(&mut self.world, &mut out);
+        validate_location(&mut self.location, &mut out);
         validate_timers(&mut self.timers, &mut out);
         validate_focus(&mut self.focus, &mut out);
         out
@@ -743,6 +781,26 @@ fn validate_world(world: &mut WorldConfig, out: &mut Vec<Correction>) {
     }
     debug_assert!(kept.len() <= before.max(MAX_WORLD_ZONES));
     world.zones = kept;
+}
+
+/// Location rules: a coordinate that is not finite or outside the valid range is **not clamped** (a silently wrong
+/// place would give plausible-looking but wrong sunrise times); the location is reset and disabled instead.
+fn validate_location(loc: &mut LocationConfig, out: &mut Vec<Correction>) {
+    loc.name = clean_text(&loc.name, MAX_LOCATION_NAME_CHARS).unwrap_or_default();
+    let ok = loc.latitude.is_finite()
+        && loc.longitude.is_finite()
+        && (-90.0..=90.0).contains(&loc.latitude)
+        && (-180.0..=180.0).contains(&loc.longitude);
+    if !ok {
+        let d = LocationConfig::default();
+        out.push(correction(
+            "location",
+            "latitude must be -90..90 and longitude -180..180; location reset and disabled",
+        ));
+        loc.latitude = d.latitude;
+        loc.longitude = d.longitude;
+        loc.enabled = false;
+    }
 }
 
 fn validate_timers(timers: &mut TimersConfig, out: &mut Vec<Correction>) {
@@ -1030,6 +1088,60 @@ mod tests {
         let (back, corr) = AppConfig::from_toml_str(&cfg.to_toml_string().unwrap()).unwrap();
         assert_eq!(back, cfg);
         assert!(corr.is_empty(), "{corr:?}");
+    }
+
+    #[test]
+    fn location_is_off_by_default_and_round_trips() {
+        let d = AppConfig::default();
+        assert!(!d.location.enabled, "no location is assumed");
+        let cfg = AppConfig {
+            location: LocationConfig {
+                enabled: true,
+                name: "LONDON".into(),
+                latitude: 51.5074,
+                longitude: -0.1278,
+            },
+            ..AppConfig::default()
+        };
+        let (back, corr) = AppConfig::from_toml_str(&cfg.to_toml_string().unwrap()).unwrap();
+        assert_eq!(back.location, cfg.location);
+        assert!(corr.is_empty(), "{corr:?}");
+    }
+
+    #[test]
+    fn invalid_location_is_reset_and_disabled_not_clamped() {
+        for body in [
+            "latitude = 91.0\nlongitude = 0.0",
+            "latitude = 0.0\nlongitude = -181.0",
+            "latitude = nan\nlongitude = 0.0",
+            "latitude = 10.0\nlongitude = inf",
+        ] {
+            let (cfg, corr) =
+                AppConfig::from_toml_str(&format!("[location]\nenabled = true\n{body}\n")).unwrap();
+            assert!(!cfg.location.enabled, "{body}");
+            assert_eq!((cfg.location.latitude, cfg.location.longitude), (0.0, 0.0));
+            assert!(corr.iter().any(|c| c.field == "location"), "{body}");
+        }
+        // A wrongly typed value falls back to the section default (disabled) via the lenient loader.
+        let (cfg, _) =
+            AppConfig::from_toml_str("[location]\nenabled = true\nlatitude = \"north\"\n").unwrap();
+        assert!(!cfg.location.enabled);
+    }
+
+    #[test]
+    fn location_name_is_cleaned_and_capped() {
+        let long = "X".repeat(500);
+        let (cfg, _) = AppConfig::from_toml_str(&format!(
+            "[location]\nenabled = true\nlatitude = 1.0\nlongitude = 2.0\nname = \"{long}\"\n"
+        ))
+        .unwrap();
+        assert_eq!(cfg.location.name.chars().count(), MAX_LOCATION_NAME_CHARS);
+        let (cfg, _) = AppConfig::from_toml_str(
+            "[location]\nenabled = true\nlatitude = 1.0\nlongitude = 2.0\nname = \"A\\u001b[31mB\"\n",
+        )
+        .unwrap();
+        assert!(!cfg.location.name.contains('\u{1b}'));
+        assert!(cfg.location.enabled);
     }
 
     #[test]

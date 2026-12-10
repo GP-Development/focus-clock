@@ -146,6 +146,21 @@ device directly. A plugin system requires a dedicated threat-model update and AD
 | Integrity for users | `SHA256SUMS.txt` published beside the zip; font licence and `LICENSE` bundled |
 | **Not done / limits** | Actions are referenced by major tag (`@v4`), **not pinned to commit SHAs** — SHAs could not be looked up in this session; pin them (and enable Dependabot for actions) as a follow-up. `cargo audit`/`cargo deny` are not run by the workflow. Artifacts are unsigned and have no build-provenance attestation. The workflow itself has **never been run**. Recommend a tag-protection ruleset on `v*` so only maintainers can create release tags |
 
+### M7 (astronomical mode) — security steps taken
+
+| Step | Result |
+|---|---|
+| Threat review before writing | The one new risk is **personal data**: a location. Also a new numeric input surface (coordinates, times) feeding trigonometric code, and a new free-text field (location name) drawn on screen |
+| No acquisition path for the location | Manual entry in `config.toml` only. No network, no IP lookup, no OS geolocation API, no new dependency; default is **disabled** with 0/0 coordinates, so a fresh install holds no location. The coordinates never leave the machine (no telemetry exists) and are not logged |
+| Coordinates validated, not clamped | Non-finite (`NaN`/`inf`) or out-of-range (`|lat| > 90`, `|lon| > 180`) ⇒ location reset to default **and disabled**, with a correction notice; wrongly typed values ⇒ the `[location]` section falls back to defaults. Tests: four hostile TOML bodies + wrong type. `focus_astro::Location::new` re-validates, so the maths can never see an invalid position even if a caller skips the config layer |
+| Time inputs hardened | Every `focus-astro` entry point rejects non-finite times and `|t| > 1e11 s` (`None`, no panic); the sun-event scan refuses windows ≤ 0 or > 27 h, which bounds work to ≈ 1.6 k altitude evaluations (≈ 0.1 ms) — no input can make it loop long. Tests cover NaN, ±inf, ±1e12, empty and oversized windows, pre-1970 times |
+| Bounded allocation | ASCII moon grid capped at 80×80 whatever the caller passes (test with 100 000 × 100 000 and `NaN`); the altitude curve is a fixed 97 points |
+| Name sanitised | Location name goes through `clean_text` (control characters removed, ≤ 32 chars) like all on-screen strings; test with an ANSI escape and a 500-char name |
+| Compute only when needed | Sun/moon maths runs only while the SKY page is visible and `location.enabled`; nothing runs in the Ambient/idle path |
+| `unsafe` / dependencies / OS calls | None added. `focus-astro` has **zero** dependencies; `Cargo.lock` gains only the in-repo crate. No OS API outside `focus-platform` |
+| Rendering robustness | Pure-UI frames rendered for the SKY page at 320×240 … 4K with: no location, location enabled but unavailable, mid-latitude, midnight-sun and south-pole reports — no panic |
+| Not verified | `cargo audit` / `cargo deny` were **not re-run** (tools not installed in this container); the dependency set is unchanged in substance. Windows and real GPU unverified |
+
 ## 7. Reporting
 
 Private project: report issues directly to the maintainer. If published, add a `SECURITY` contact here.

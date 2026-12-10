@@ -76,6 +76,12 @@ zones = [
   { label = "SYDNEY",   zone = "Australia/Sydney" },
 ]
 
+[location]                        # M7 — manual entry only; nothing is ever looked up. Off by default
+enabled   = false
+name      = ""                    # optional, ≤ 32 characters
+latitude  = 0.0                   # -90..90, north positive.  Out of range/NaN ⇒ reset AND disabled (not clamped)
+longitude = 0.0                   # -180..180, east positive
+
 [timers]                          # M2 — at most 12 presets; the first nine get number keys on the Timers page
 presets = [
   { name = "FOCUS",       seconds = 1500 },

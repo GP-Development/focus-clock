@@ -1,0 +1,13 @@
+[package]
+name = "focus-astro"
+description = "Focus Clock astronomy: sun position, sunrise/sunset/twilight, moon phase. Pure maths, no dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

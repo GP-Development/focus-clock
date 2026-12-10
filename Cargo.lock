@@ -706,6 +706,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "focus-astro"
+version = "0.1.0"
+
+[[package]]
 name = "focus-clock"
 version = "0.1.0"
 dependencies = [
@@ -735,6 +739,7 @@ dependencies = [
 name = "focus-core"
 version = "0.1.0"
 dependencies = [
+ "focus-astro",
  "jiff",
 ]
 

@@ -22,12 +22,13 @@ app ──► ui ──► core, ascii, config, renderer
  │  └─► platform, config, renderer, core
 renderer: no workspace deps · core/ascii/config: no GUI/GPU deps · platform: only OS-API crate
 ```
-- `focus-core` — time model (`TimeSource`), DST-aware progress, formatting, **timers, stopwatch, world clock, clock-jump watch, focus (Pomodoro) engine + derived statistics** (ADR-0006/0007/0009). The **only** crate that depends on jiff (ADR-0005; `focus_core::Timestamp` is a re-export).
-- `focus-ascii` — ASCII grids/ramps/box drawing/orbit scene. Pure and deterministic.
+- `focus-core` — time model (`TimeSource`), DST-aware progress, formatting, **timers, stopwatch, world clock, clock-jump watch, focus (Pomodoro) engine + derived statistics, `sky::SkyReport`** (ADR-0006/0007/0009/0012). The **only** crate that depends on jiff (ADR-0005; `focus_core::Timestamp` is a re-export).
+- `focus-ascii` — ASCII grids/ramps/box drawing/orbit scene/moon disc. Pure and deterministic.
+- `focus-astro` — sun position, sunrise/sunset/civil twilight/solar noon, moon phase (ADR-0012). Pure maths, **zero dependencies**; only `focus-core` depends on it.
 - `focus-config` — `config.toml` + `state.toml` schemas (plain primitives), themes (palette + typography/borders/spacing/ASCII/animation, contrast floor), `layout` (persisted band-relative rectangles + pure move/resize geometry), `ThemeCatalog` (built-in + validated user themes from `themes/`, polled change detection — ADR-0010), generic `TomlStore<D: Document>` (atomic save, size cap, quarantine). Add a new persisted file by implementing `Document`, not by copying the store. I/O only in `store` and `theme_store`.
 - `focus-platform` — config dir, system time-zone name.
 - `focus-renderer` — WGSL pipelines as `egui_wgpu::CallbackTrait` callbacks (ADR-0001). Effect uniform = 128 B (8×vec4), post uniform = 64 B (4×vec4); sizes are test-enforced via naga. `post` module = M6 offscreen UI + bloom/CRT/grading composite (ADR-0011).
-- `focus-ui` — layout (pure: auto + custom), widgets, pages (Clock/Timers/Stopwatch/Focus/World), dashboard (incl. the Clock-page layout editor), settings. No jiff/date-time library, no file I/O; timer/stopwatch/focus changes leave as `UiAction::Timer/Stopwatch/Focus` commands.
+- `focus-ui` — layout (pure: auto + custom), widgets, pages (Clock/Timers/Stopwatch/Focus/World/Sky), dashboard (incl. the Clock-page layout editor), settings. No jiff/date-time library, no file I/O; timer/stopwatch/focus changes leave as `UiAction::Timer/Stopwatch/Focus` commands.
 - `app` — window/event loop, repaint governor (`repaint.rs`), CLI, logging, engine driving + `state.toml` restore/save (`persist.rs`).
 
 ## D. Commands
@@ -47,12 +48,12 @@ Linux visual check (no GPU): `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.j
 - Dependency versions only in root `Cargo.toml`. egui/eframe/egui-wgpu/epaint **and wgpu 30** move together.
 - Animation is a function of accumulated time, never frame count. Tests use `ManualTimeSource`.
 - Docs are part of the change: update the relevant `docs/*.md`, and add an ADR (`docs/decisions/`) for architectural decisions.
-- Commit and push to your work branch at your own discretion (the owner's review gate is merging, not committing). Never push to `main` or other branches. Work branch for the M6 session: `claude/hopeful-maxwell-ayb6ej` (earlier branches are merged or pending). Do not open PRs unless asked.
+- Commit and push to your work branch at your own discretion (the owner's review gate is merging, not committing). Never push to `main` or other branches. Work branch for the M7 session: `claude/upbeat-fermat-tmwl3a` (earlier branches are merged). Do not open PRs unless asked.
 
 ## F. Current project state
-**M0–M5 and the release workflow are merged (PRs #1–#6). M6 (Post-processing) is implemented on `claude/hopeful-maxwell-ayb6ej`** (🟡: verified
-on Linux only; committed on the work branch, not merged — check `git log`/`git status` for what has actually landed).
-* Pages: `Tab`/`Shift+Tab` or the status-bar tabs switch Clock / Timers / Stopwatch / **Focus** / World (`focus-ui::Page`).
+**M0–M6 and the release workflow are merged (PRs #1–#7). M7 (Astronomical mode) is implemented on `claude/upbeat-fermat-tmwl3a`** (🟡: verified
+on Linux only; check `git log`/`git status` for what has actually landed).
+* Pages: `Tab`/`Shift+Tab` or the status-bar tabs switch Clock / Timers / Stopwatch / **Focus** / World / **Sky** (`focus-ui::Page`).
 * Timers: deadline-based `TimerSet` (≤ 16, repeat, pause/resume, "missed while away"), config presets (`[timers]`), form with
   `parse_duration`; pulsing alert banner on every page until dismissed (Enter/click). Stopwatch: monotonic, laps, ≤ 50-session history.
 * World clock: `[world]` zones in `config.toml` (≤ 12), offsets/difference/day shift/day-night strip. `ClockWatch` detects wall-clock
@@ -79,22 +80,27 @@ on Linux only; committed on the work branch, not merged — check `git log`/`git
   offscreen with a private `egui_wgpu::Renderer` (texture deltas are cloned into it every frame via `mirror_textures`), then bloom chain →
   composite (curvature, aberration, bloom, grading, 0.45 s page-switch glitch). No new dependency, one device. Any new paint callback used
   inside the UI must also be installed into the inner renderer (`install_effects`). Pointer is not un-warped under strong curvature.
+* **Astronomical mode (M7, ADR-0012):** `[location]` in `config.toml` (`enabled` default **false**, `name`, `latitude`, `longitude`) is **manual entry only** —
+  no network/OS geolocation ever; out-of-range/non-finite coordinates are *not clamped*, the location is reset and disabled. SKY page (computed only while
+  visible): altitude curve of the local day (DST-aware real length), state/next-event countdown, sunrise/sunset/civil dawn+dusk/solar noon/day length,
+  polar day/night, moon phase + ASCII moon. Times are shown in the display (OS) zone. Not done: moon position, sun-altitude world-clock day/night
+  (world rows have no coordinates), in-app location editor.
 * **Deferred on purpose:** completion sound / OS toast (needs a dependency or `unsafe`), native Windows power/time-change events
   (`windows` crate + `unsafe`), in-app editing of the world-clock list / timer presets / `[focus]` settings; named/per-page layouts, per-theme effect defaults and an in-app theme editor (M5 scope trimmed, ADR-0010). No dependency was added in M4 or M5.
-Next milestone: M7 (Astronomical mode).
+Next milestone: none planned (M8 would need a plan + ADR).
 
-## G. Verification status (Linux checks re-run 2026-12-10 after M6)
+## G. Verification status (Linux checks re-run 2026-12-10 after M7)
 | Check | Result |
 |---|---|
 | `cargo fmt --all --check` | pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | pass (no `#[allow]` added) |
-| `cargo test --workspace` | pass — 314 tests (ascii 23, app 25, config 74+16, core 108+5, platform 6, renderer 9, ui 48) |
-| `cargo audit` / `cargo deny check` | **not re-run after M6** (tools not installed in the session container). `Cargo.lock` is unchanged by M6, so the M5 result (audit: 351 crates, no findings; deny ok) still describes the same dependency set — re-run before release |
-| `cargo build --release -p focus-clock` | **not run after M6** |
-| `cargo check --workspace --target x86_64-pc-windows-gnu` | pass, no warnings (type-check of `cfg(windows)` paths only; no link) |
-| Real run (Linux, Xvfb + llvmpipe Vulkan, `--windowed`, xdotool) | **M6 exercised:** post off vs. on (strong settings), neutral post vs. off (pixel diff = only the ticking digits), real `Tab` page switch with post on; the 0.45 s glitch only inspected with the duration temporarily stretched to 8 s (restored). Shader gains were retuned after seeing aberration smear thin ASCII. **Not exercised:** `--fullscreen`, high-DPI, resize/run-time toggle with post on, any real GPU. M5/M4 runs: see TESTING.md §3 |
+| `cargo test --workspace` | pass — 343 tests (ascii 27, astro 12, app 25, config 77+16, core 114+5, platform 6, renderer 9, ui 52) |
+| `cargo audit` / `cargo deny check` | **not re-run after M7** (tools not installed in the session container). M6/M7 added no external dependency (`Cargo.lock` gains only the in-repo `focus-astro`), so the M5 result (audit: 351 crates, no findings; deny ok) still describes the same external set — re-run before release |
+| `cargo build --release -p focus-clock` | **not run after M7** |
+| `cargo check --workspace --target x86_64-pc-windows-gnu` | **not re-run after M7** (the Windows target is not installed in this container; M7 added no `cfg(windows)` code). Last pass: after M6 |
+| Real run (Linux, Xvfb + llvmpipe Vulkan, `--windowed`, xdotool) | **M7 exercised:** SKY page via real `Tab` presses with a London `[location]` (sunrise 07:54 / sunset 15:51 / 7h57 on 10 Dec — consistent with published almanac values; curve, next-event countdown, ASCII moon drawn) and with no location ("NO LOCATION SET" message). Not exercised: other zones/DST days in the real app (covered by unit tests only), high-DPI, small windows (pure-UI test only). **M6 exercised:** post off vs. on (strong settings), neutral post vs. off (pixel diff = only the ticking digits), real `Tab` page switch with post on; the 0.45 s glitch only inspected with the duration temporarily stretched to 8 s (restored). Shader gains were retuned after seeing aberration smear thin ASCII. **Not exercised:** `--fullscreen`, high-DPI, resize/run-time toggle with post on, any real GPU. M5/M4 runs: see TESTING.md §3 |
 | **Windows 11 (owner-reported, manual, M1 only)** | Owner confirmed: a successful Rust build runs; fullscreen toggle, high-DPI scaling and multi-monitor all work. Toolchain/GPU/scaling/frame times not recorded |
-| **Not verified** | **Everything M2–M6 on Windows** (timers, stopwatch, world, layout editor/themes folder/hot reload on NTFS, focus incl. sleep/resume and local-midnight/DST buckets, `state.toml` on NTFS — TESTING.md §6); MSVC link/release exe; DX12 as active backend; real-GPU frame times (incl. the cost of post-processing); firewall/Procmon no-network check |
+| **Not verified** | **Everything M2–M7 on Windows** (timers, stopwatch, world, layout editor/themes folder/hot reload on NTFS, focus incl. sleep/resume and local-midnight/DST buckets, `state.toml` on NTFS — TESTING.md §6); MSVC link/release exe; DX12 as active backend; real-GPU frame times (incl. the cost of post-processing); firewall/Procmon no-network check |
 
 ## H. Known limitations
 - Time zones use jiff with a **bundled** IANA database (ADR-0005). Tz rule updates arrive only via `cargo update -p jiff-tzdb` — do this before each release. The Windows zone lookup (`GetDynamicTimeZoneInformation` inside jiff) is compiled for the Windows target but never run.
@@ -110,7 +116,7 @@ Next milestone: M7 (Astronomical mode).
 
 ## I. Next tasks
 1. Review/merge M6 (owner's gate; check `git log`/`git status`). Then Windows follow-up (owner):
-   TESTING.md §5–6 incl. the M2–**M6** items (post-processing: high-DPI, resize, run-time toggle, frame cost) (themes folder + hot reload on NTFS, layout editor on high-DPI/multi-monitor, sleep/resume with a
+   TESTING.md §5–6 incl. the M2–**M7** items (SKY page vs. a trusted almanac) (post-processing: high-DPI, resize, run-time toggle, frame cost) (themes folder + hot reload on NTFS, layout editor on high-DPI/multi-monitor, sleep/resume with a
    running timer *and* focus phase, restart recovery, local-midnight/DST buckets), and confirm MSVC + DX12.
 2. Implement ADR-0008 option A: `ViewportCommand::RequestUserAttention` when a timer elapses or a focus phase ends while the window is unfocused (no dependency, no unsafe). Sound/toast and native power events are deferred by decision.
 3. In-app editor for the world-clock list, timer presets and `[focus]` settings (validation already exists in `focus-config`).

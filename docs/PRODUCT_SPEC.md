@@ -43,7 +43,7 @@ Typography: JetBrains Mono (OFL), bundled. See [UI_UX.md](UI_UX.md).
 | 7 | **Scene engine** | Multiple environments, animated backgrounds, starfields, grids, particles, astronomical views | **[PART]** one GPU background scene (haze/stars/grid) + one ASCII scene. Scene switching, particles: [PLAN] |
 | 8 | **Theme engine** | Colours, typography, borders, spacing, effects, charsets, animation speeds; arbitrary user palettes | **[IMPL]** M5: palette + typography scale, borders, spacing, ASCII ramp/tint, animation multiplier; built-ins CHRONOS/AMBER/ICE; user themes from `themes/*.toml` with hot reload (ADR-0010). Per-theme effect defaults: [PLAN] |
 | 9 | **Layout engine** | Modular, resizable, positionable panels; visibility; saved layouts | **[IMPL]** M5: Clock-page layout editor (drag/resize/keyboard, grid snap, saved in `[layout]`), auto/custom modes (ADR-0010). Named layouts, per-page layouts: [PLAN] |
-| 10 | **Astronomical mode** | Sun position, sunrise/sunset, lunar phase, day/night, starfields, orbital visualisation | **[PLAN]** M7 (starfield + orbit art exist as visuals only, not astronomically accurate) |
+| 10 | **Astronomical mode** | Sun position, sunrise/sunset, lunar phase, day/night, starfields, orbital visualisation | **[IMPL]** M7: SKY page — sun altitude curve, sunrise/sunset/twilight/solar noon, polar day/night, moon phase + ASCII moon, from a manually entered location (ADR-0012). Moon position, per-zone world-clock day/night, astronomically driven orbit scene: [PLAN]. The starfield/orbit art remain purely visual |
 
 ## 4. Milestone 1 acceptance (Visual Foundation)
 
@@ -88,5 +88,5 @@ release), terminal-hosted rendering, non-Windows distribution (dev builds on Lin
 
 * Timers: deadline-based; survive restart (persist deadlines, recompute on load); elapsed-while-closed timers fire once on next launch with "missed" marking.
 * Focus mode: explicit state machine `Idle → Focus → ShortBreak/LongBreak → …`; every transition recorded with UTC timestamps; statistics derived from the history, never stored redundantly.
-* World clock: city list stored as IANA IDs; day/night from local hour until astronomy lands, then from sun altitude.
+* World clock: city list stored as IANA IDs; day/night from local hour (06–18); sun-altitude-based day/night needs per-zone coordinates and is deferred (ADR-0012).
 * Notifications: Windows toast + optional bundled audio cue; never blocks the UI thread.

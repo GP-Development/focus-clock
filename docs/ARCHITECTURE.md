@@ -18,7 +18,8 @@ focus-clock/
 ├── app/                      binary crate `focus-clock`  — composition root (eframe shell)
 ├── crates/
 │   ├── focus-core/           time sources, clock engine, day/year progress, formatting      [IMPL]
-│   ├── focus-ascii/          ASCII engine: ramps, grids, box drawing, procedural scenes     [IMPL]
+│   ├── focus-ascii/          ASCII engine: ramps, grids, box drawing, procedural scenes, moon [IMPL]
+│   ├── focus-astro/          sun position, sunrise/sunset/twilight, moon phase (pure maths, 0 deps) [IMPL]
 │   ├── focus-config/         schema, validation, themes + user-theme catalogue, layout, atomic persistence [IMPL]
 │   ├── focus-platform/       per-user directories; future Windows-only integration          [PART]
 │   ├── focus-renderer/       WGSL pipelines + egui-wgpu paint callbacks                     [IMPL]
@@ -54,7 +55,7 @@ Arrows mean "depends on". There are no cycles; lower rows know nothing about hig
 
 Hard rules (enforced by review; see CLAUDE.md):
 
-* `focus-core`, `focus-ascii`, `focus-config` depend on **no** GUI/GPU crate.
+* `focus-core`, `focus-ascii`, `focus-astro`, `focus-config` depend on **no** GUI/GPU crate. `focus-astro` depends on nothing; only `focus-core` depends on it.
 * `focus-renderer` depends on **no** other workspace crate. The UI translates theme/config into `BackgroundParams`.
 * `focus-ui` performs **no file or OS I/O**. It reads snapshots and emits `UiAction`.
 * `focus-platform` is the only crate allowed to call OS APIs directly.
@@ -134,6 +135,6 @@ UI thread; never touch egui from another thread except `Context::request_repaint
 | Scenes | `focus-ascii::scenes` (CPU) and `focus-renderer` passes (GPU) | `Scene` selection in config |
 | Post-processing (bloom, CRT, grading) **[IMPL]** | `focus-renderer::post` + `app` (`output_hook`) | Offscreen UI target; see [RENDERING.md](RENDERING.md) §7, ADR-0011 |
 | Layout engine | `focus-ui::layout` | Replaces the fixed M1 column layout |
-| Astronomy | new `focus-astro` crate (pure math) | Feeds `ClockSnapshot` consumers |
+| Astronomy **[IMPL]** | `focus-astro` (pure maths) → `focus-core::sky::SkyReport` | SKY page (`focus-ui::panels::sky`); manual `[location]`, ADR-0012 |
 
 Decision records: [decisions/](decisions/README.md).

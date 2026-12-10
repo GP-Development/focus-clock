@@ -14,16 +14,19 @@ pub enum Page {
     Focus,
     /// World clock.
     World,
+    /// Sun and moon for a manually configured location (M7).
+    Sky,
 }
 
 impl Page {
     /// All pages in tab order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Clock,
         Self::Timers,
         Self::Stopwatch,
         Self::Focus,
         Self::World,
+        Self::Sky,
     ];
 
     /// Upper-case tab label.
@@ -35,6 +38,7 @@ impl Page {
             Self::Stopwatch => "STOPWATCH",
             Self::Focus => "FOCUS",
             Self::World => "WORLD",
+            Self::Sky => "SKY",
         }
     }
 
@@ -69,7 +73,7 @@ mod tests {
         }
         assert_eq!(seen, Page::ALL);
         assert_eq!(p.next(), Page::Clock);
-        assert_eq!(Page::Clock.prev(), Page::World);
+        assert_eq!(Page::Clock.prev(), Page::Sky);
         for page in Page::ALL {
             assert_eq!(page.next().prev(), page);
         }

@@ -13,12 +13,14 @@
 //! * [`stopwatch`]: monotonic [`Stopwatch`] with laps and history.
 //! * [`watch`]: [`ClockWatch`] wall-clock jump / resume detection (ADR-0007).
 //! * [`world`]: [`WorldClock`] rows for several IANA zones.
+//! * [`sky`]: [`SkyReport`] — sun/moon facts for the SKY page, built on `focus-astro` (ADR-0012).
 //! * [`focus`]: Pomodoro [`FocusEngine`] with derived [`FocusStats`] (ADR-0009).
 
 pub mod engine;
 pub mod focus;
 pub mod format;
 pub mod progress;
+pub mod sky;
 pub mod source;
 pub mod stopwatch;
 pub mod timer;
@@ -32,6 +34,10 @@ pub use focus::{
 };
 pub use format::{DateParts, TimeFormat, TimeParts, format_date, format_offset, format_time};
 pub use progress::Progress;
+pub use sky::{
+    CURVE_POINTS, MoonPhase, NextEvent, Observer, PhaseName, PolarState, SkyReport, SkyState,
+    SunPosition,
+};
 pub use source::{ManualTimeSource, SystemTimeSource, TimeSource};
 pub use stopwatch::{
     Lap, Session, Stopwatch, StopwatchCommand, StopwatchRecord, StopwatchState, StopwatchView,

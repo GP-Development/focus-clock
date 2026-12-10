@@ -8,14 +8,17 @@
 //! * [`boxdraw`]: box drawing and 1/8-cell progress bars.
 //! * [`banner`]: embedded static compositions.
 //! * [`orbit`]: the procedural animated orbit scene.
+//! * [`moon`]: a phase-correct moon disc.
 
 pub mod banner;
 pub mod boxdraw;
 pub mod grid;
+pub mod moon;
 pub mod orbit;
 pub mod ramp;
 
 pub use boxdraw::{Bar, BoxStyle, draw_box, progress_bar};
 pub use grid::{Cell, Grid};
+pub use moon::moon_disc;
 pub use orbit::{OrbitParams, OrbitScene};
 pub use ramp::{Density, Ramp};
