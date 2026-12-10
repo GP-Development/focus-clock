@@ -9,6 +9,7 @@ members = [
     "crates/focus-core",
     "crates/focus-ascii",
     "crates/focus-config",
+    "crates/focus-cosmos",
     "crates/focus-platform",
     "crates/focus-renderer",
     "crates/focus-ui",
@@ -41,6 +42,8 @@ naga = { version = "30", default-features = false, features = ["wgsl-in"] }
 # GetDynamicTimeZoneInformation, mapped to an IANA name with the bundled CLDR table).
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 glam = "0.34"
+# Planetary positions (M8, ADR-0013): pure-Rust VSOP87. `default-features = false` drops its only `unsafe` code (an AVX fast path).
+vsop87 = { version = "3", default-features = false }
 
 # --- Config / serialization ---
 serde = { version = "1", features = ["derive"] }
@@ -58,6 +61,7 @@ focus-core = { path = "crates/focus-core" }
 focus-ascii = { path = "crates/focus-ascii" }
 focus-astro = { path = "crates/focus-astro" }
 focus-config = { path = "crates/focus-config" }
+focus-cosmos = { path = "crates/focus-cosmos" }
 focus-platform = { path = "crates/focus-platform" }
 focus-renderer = { path = "crates/focus-renderer" }
 focus-ui = { path = "crates/focus-ui" }
