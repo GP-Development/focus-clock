@@ -84,7 +84,7 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+    fn env(pairs: &[(&str, String)]) -> impl Fn(&str) -> Option<OsString> + use<> {
         let map: HashMap<String, OsString> = pairs
             .iter()
             .map(|(k, v)| ((*k).to_owned(), OsString::from(v)))
@@ -92,61 +92,72 @@ mod tests {
         move |k| map.get(k).cloned()
     }
 
+    /// A path that is absolute on the OS running the tests. A Unix-style `/x`
+    /// is not absolute on Windows (no drive), so prefix a drive there; the
+    /// resolver under test is OS-parameterised, but `Path::is_absolute` is not.
+    fn abs(path: &str) -> String {
+        if cfg!(windows) {
+            format!("C:{path}")
+        } else {
+            path.to_owned()
+        }
+    }
+
     #[test]
     fn windows_uses_appdata() {
-        let e = env(&[("APPDATA", "/Users/x/AppData/Roaming")]);
+        let e = env(&[("APPDATA", abs("/Users/x/AppData/Roaming"))]);
         assert_eq!(
             resolve_config_dir(Os::Windows, &e),
-            Some(PathBuf::from("/Users/x/AppData/Roaming/FocusClock"))
+            Some(PathBuf::from(abs("/Users/x/AppData/Roaming/FocusClock")))
         );
     }
 
     #[test]
     fn unix_prefers_xdg_then_home() {
-        let both = env(&[("XDG_CONFIG_HOME", "/xdg"), ("HOME", "/home/u")]);
+        let both = env(&[("XDG_CONFIG_HOME", abs("/xdg")), ("HOME", abs("/home/u"))]);
         assert_eq!(
             resolve_config_dir(Os::Unix, &both),
-            Some(PathBuf::from("/xdg/focus-clock"))
+            Some(PathBuf::from(abs("/xdg/focus-clock")))
         );
-        let home = env(&[("HOME", "/home/u")]);
+        let home = env(&[("HOME", abs("/home/u"))]);
         assert_eq!(
             resolve_config_dir(Os::Unix, &home),
-            Some(PathBuf::from("/home/u/.config/focus-clock"))
+            Some(PathBuf::from(abs("/home/u/.config/focus-clock")))
         );
     }
 
     #[test]
     fn macos_uses_application_support() {
-        let e = env(&[("HOME", "/Users/u")]);
+        let e = env(&[("HOME", abs("/Users/u"))]);
         assert_eq!(
             resolve_config_dir(Os::MacOs, &e),
-            Some(PathBuf::from(
+            Some(PathBuf::from(abs(
                 "/Users/u/Library/Application Support/FocusClock"
-            ))
+            )))
         );
     }
 
     #[test]
     fn override_wins_when_absolute() {
-        let e = env(&[(CONFIG_DIR_ENV, "/custom"), ("HOME", "/home/u")]);
+        let e = env(&[(CONFIG_DIR_ENV, abs("/custom")), ("HOME", abs("/home/u"))]);
         assert_eq!(
             resolve_config_dir(Os::Unix, &e),
-            Some(PathBuf::from("/custom"))
+            Some(PathBuf::from(abs("/custom")))
         );
     }
 
     #[test]
     fn relative_and_empty_values_are_ignored() {
         let e = env(&[
-            (CONFIG_DIR_ENV, "relative/dir"),
-            ("XDG_CONFIG_HOME", "also/relative"),
-            ("HOME", "/home/u"),
+            (CONFIG_DIR_ENV, "relative/dir".to_owned()),
+            ("XDG_CONFIG_HOME", "also/relative".to_owned()),
+            ("HOME", abs("/home/u")),
         ]);
         assert_eq!(
             resolve_config_dir(Os::Unix, &e),
-            Some(PathBuf::from("/home/u/.config/focus-clock"))
+            Some(PathBuf::from(abs("/home/u/.config/focus-clock")))
         );
-        let empty = env(&[(CONFIG_DIR_ENV, ""), ("APPDATA", "")]);
+        let empty = env(&[(CONFIG_DIR_ENV, String::new()), ("APPDATA", String::new())]);
         assert_eq!(resolve_config_dir(Os::Windows, &empty), None);
     }
 
