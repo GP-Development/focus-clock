@@ -78,13 +78,15 @@ jiff = { version = "1.1", default-features = false, features = ["std", "tz-syste
 
 ## Known follow-ups
 
-* The *label* for `ClockZone::System` still comes from the `iana-time-zone` crate via `focus-platform`, while the *offset*
-  now comes from jiff. They normally agree, but under `TZ=Pacific/Auckland` the UI showed label `Etc/UTC` with offset
-  `UTC+13:00`. Deriving the label from `TimeZone::system().iana_name()` would give one source of truth and could drop
-  `iana-time-zone`. Not done in this change (scope).
+* ~~The *label* for `ClockZone::System` came from `iana-time-zone` while the *offset* came from jiff, so they could
+  disagree (label `Etc/UTC` with offset `UTC+13:00` under `TZ=Pacific/Auckland`).~~ **Done 2026-12-10:** the label is now
+  `TimeZone::system().iana_name()` from the same `TimeZone` value as the offset, validated for display, falling back to
+  `LOCAL`. `iana-time-zone` and the engine's `set_system_zone_name` setter and the app's 30 s re-poll were removed
+  (jiff already refreshes the system zone itself).
 * Not verified on Windows: the `GetDynamicTimeZoneInformation` path (compiled for `x86_64-pc-windows-gnu`, never run).
 
 ## History
 
 * 2026-12-10 (M1): *Keep chrono/chrono-tz, contained in `focus-core`*, awaiting owner confirmation, review by M3.
 * 2026-12-10: owner asked to switch to jiff → this decision.
+* 2026-12-10: follow-up done — zone label from jiff, `iana-time-zone` removed.

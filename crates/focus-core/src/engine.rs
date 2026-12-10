@@ -116,23 +116,13 @@ impl ClockSnapshot {
 pub struct ClockEngine {
     source: Arc<dyn TimeSource>,
     zone: ClockZone,
-    system_zone_name: Option<String>,
 }
 
 impl ClockEngine {
     /// Creates an engine reading `source` and displaying `zone`.
     #[must_use]
     pub fn new(source: Arc<dyn TimeSource>, zone: ClockZone) -> Self {
-        Self {
-            source,
-            zone,
-            system_zone_name: None,
-        }
-    }
-
-    /// Sets the label shown for [`ClockZone::System`] (e.g. the IANA name discovered by the platform layer).
-    pub fn set_system_zone_name(&mut self, name: Option<String>) {
-        self.system_zone_name = name;
+        Self { source, zone }
     }
 
     /// The configured display zone.
@@ -157,13 +147,16 @@ impl ClockEngine {
     #[must_use]
     pub fn snapshot_at(&self, utc: Timestamp) -> ClockSnapshot {
         match &self.zone {
-            ClockZone::System => build(
-                &TimeZone::system(),
-                utc,
-                self.system_zone_name
-                    .clone()
-                    .unwrap_or_else(|| "LOCAL".to_owned()),
-            ),
+            ClockZone::System => {
+                // One `TimeZone` value feeds both the offset and the label, so they cannot disagree.
+                let tz = TimeZone::system();
+                let label = tz
+                    .iana_name()
+                    .filter(|n| is_plausible_zone_name(n))
+                    .unwrap_or("LOCAL")
+                    .to_owned();
+                build(&tz, utc, label)
+            }
             ClockZone::Iana(tz) => build(tz, utc, tz.iana_name().unwrap_or("UTC").to_owned()),
         }
     }
@@ -187,6 +180,16 @@ fn until_next_boundary(now: Timestamp, tick: Tick) -> Duration {
     let into_period = now.as_nanosecond().rem_euclid(period_ns);
     let remaining = u64::try_from(period_ns - into_period).unwrap_or(0);
     Duration::from_nanos(remaining) + TICK_SLACK
+}
+
+/// Defence in depth: the label is rendered in the UI, so accept only short IANA-looking identifiers
+/// (ASCII letters, digits and `/ _ - +`, at most 64 bytes). Anything else shows as `LOCAL`.
+fn is_plausible_zone_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+'))
 }
 
 fn build(tz: &TimeZone, utc: Timestamp, zone_label: String) -> ClockSnapshot {
@@ -398,12 +401,34 @@ mod tests {
     fn system_zone_snapshot_is_self_consistent() {
         // Depends on the machine's zone, so only invariants are asserted.
         let src = Arc::new(ManualTimeSource::new(utc(2026, 6, 15, 12, 0, 0)));
-        let mut e = ClockEngine::new(src, ClockZone::System);
-        assert_eq!(e.snapshot().zone_label, "LOCAL");
-        e.set_system_zone_name(Some("Test/Zone".into()));
+        let e = ClockEngine::new(src, ClockZone::System);
         let s = e.snapshot();
-        assert_eq!(s.zone_label, "Test/Zone");
+        assert!(!s.zone_label.is_empty());
+        assert!(s.zone_label == "LOCAL" || is_plausible_zone_name(&s.zone_label));
         assert_eq!(s.local.timestamp(), s.utc);
         assert!((0.0..=1.0).contains(&s.day.fraction));
+    }
+
+    #[test]
+    fn zone_name_validation() {
+        for ok in [
+            "Europe/London",
+            "America/Argentina/Buenos_Aires",
+            "Etc/GMT+5",
+            "UTC",
+        ] {
+            assert!(is_plausible_zone_name(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "a b",
+            "x\ny",
+            "../../etc",
+            &"z".repeat(65),
+            "Zone;rm",
+            "Ünï",
+        ] {
+            assert!(!is_plausible_zone_name(bad), "{bad:?}");
+        }
     }
 }

@@ -16,9 +16,6 @@ use crate::repaint::{self, Ema, Governor, INTERACTIVE_WINDOW_S, PolicyInputs, Re
 
 /// Wait this long after the last change before writing the config (collapses slider drags into one write).
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
-/// How often the OS time-zone name is re-read (it can change while running).
-const ZONE_POLL_S: f64 = 30.0;
-
 /// Everything `main` resolved before the window exists.
 #[derive(Debug)]
 pub struct Startup {
@@ -47,7 +44,6 @@ pub struct FocusClockApp {
     last_interaction_s: f64,
     last_pointer_move_s: f64,
     cursor_hidden: bool,
-    last_zone_poll_s: f64,
 }
 
 impl std::fmt::Debug for FocusClockApp {
@@ -78,8 +74,7 @@ impl FocusClockApp {
             }
         };
 
-        let mut engine = ClockEngine::new(Arc::new(SystemTimeSource::new()), ClockZone::System);
-        engine.set_system_zone_name(focus_platform::system_timezone_name());
+        let engine = ClockEngine::new(Arc::new(SystemTimeSource::new()), ClockZone::System);
 
         Self {
             engine,
@@ -95,7 +90,6 @@ impl FocusClockApp {
             last_interaction_s: f64::NEG_INFINITY,
             last_pointer_move_s: 0.0,
             cursor_hidden: false,
-            last_zone_poll_s: 0.0,
         }
     }
 
@@ -222,12 +216,6 @@ impl eframe::App for FocusClockApp {
 
         self.track_input(&ctx, now_s);
         self.track_frame_time(&ctx);
-
-        if now_s - self.last_zone_poll_s > ZONE_POLL_S {
-            self.last_zone_poll_s = now_s;
-            self.engine
-                .set_system_zone_name(focus_platform::system_timezone_name());
-        }
 
         let clock = self.engine.snapshot();
         let info = self.render_info(self.last_plan.as_ref());
