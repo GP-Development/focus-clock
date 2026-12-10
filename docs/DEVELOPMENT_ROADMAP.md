@@ -1,7 +1,7 @@
 # Development Roadmap
 
 Legend: ✅ done & verified · 🟡 partly done / verification limited · ⬜ not started.
-Current milestone: **M7 done on Linux** (🟡: Windows/real-GPU unverified; toast/audio and native power events deferred). Next: M8 (not yet planned).
+Current milestone: **M8 (STARS) implemented on Linux** (🟡: Windows/real-GPU unverified; online layer is compile-time opt-in and unverified against the live archives). M7 done on Linux. Toast/audio and native power events deferred.
 
 ## M0 — Bootstrap ✅
 
@@ -110,6 +110,27 @@ Decisions: [ADR-0012](decisions/0012-astronomical-mode.md). Verified on Linux on
 | SKY page: altitude curve, facts, phase-correct ASCII moon | ✅ | seen on Linux/llvmpipe with a London location and with none |
 | Moon position (rise/set/azimuth), sun-altitude-based world-clock day/night, in-app location editor, orbital scene driven by real positions | ⬜ deferred | world rows have no coordinates (ADR-0012) |
 | Windows / real GPU | ⬜ | TESTING.md §6 |
+
+## M8 — STARS: an interactive, real-time universe 🟡
+
+Decisions: [ADR-0013](decisions/0013-stars-universe.md) (data, scale ladder, rendering, provenance), [ADR-0014](decisions/0014-optional-online-data.md) (optional, off-by-default fetch layer).
+Owner decisions (2026-12-10): offline-first with an **optional, disabled-by-default, unauthenticated** online layer; full scale ladder
+(sky → Solar System → neighbourhood → Milky Way → Local Group → cosmic web) with **real catalogues where they exist, procedural/sampled data
+beyond, every object labelled by provenance**; one pure-Rust astronomy crate allowed; interaction = mouse drag + wheel, keyboard, time travel, search.
+
+| Item | Status | Notes |
+|---|---|---|
+| Plan + ADR-0013/0014, DEPENDENCIES/SECURITY/ARCHITECTURE/DATA docs | ✅ | |
+| `tools/build_cosmos_data.py` → `assets/cosmos/cosmos.fcos` (pinned SHA-256 sources, 43 578 stars, 88 constellations, 824 deep-sky objects) | ✅ | HYG v4.1 (CC BY-SA 4.0 — see NOTICE) + d3-celestial (BSD-3) |
+| `focus-cosmos` crate: bounds-checked catalogue decoder, frames, sidereal time, VSOP87 planets, Meeus Moon, major moons, Kepler small bodies | ✅ | Moon checked against Meeus ex. 47.a; GMST against ex. 12.a |
+| Procedural Milky Way / belts / cosmic web; curated Local Group + clusters | ✅ | labelled `PROCEDURAL` / `APPROXIMATE` on the info card |
+| Orbit + sky cameras, log zoom 3 000 km → 10 Gpc, fly-to, time-travel clock (±3 000 y) | ✅ | |
+| `focus-renderer::stars` point-sprite pipeline (stars by apparent magnitude, additive glow clouds), naga-validated | ✅ | also installed into the post-processing inner renderer |
+| STARS page: sky dome (horizon, grid, constellations, labels), Solar System (orbits, moons), search, picking, info card, HUD | ✅ | seen on Linux/llvmpipe |
+| `[stars]` config (layer toggles, brightness; clamped) | ✅ | |
+| Optional online layer (JPL SBDB small bodies, NASA Exoplanet Archive hosts) | 🟡 | cargo feature `online` (default **off**) + `[stars.online] enabled = false`; parsers unit-tested on format samples; **not run against the live servers** (hosts unreachable from the build sandbox) |
+| Windows / real GPU / high-DPI / frame cost of 250 k sprites | ⬜ | TESTING.md §6 |
+| Moon-phase-correct shading, planet textures, rise/set times for any object, exoplanet 3-D placement, deep-sky distances | ⬜ deferred | additive |
 
 ## Cross-cutting backlog
 

@@ -152,6 +152,7 @@ pub(crate) fn install_effects(
     };
 
     resources.insert(resources_value);
+    crate::stars::install_stars(device, format, resources);
 }
 
 struct EffectCallback {

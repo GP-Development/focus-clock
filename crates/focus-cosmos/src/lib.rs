@@ -21,6 +21,6 @@ pub use cloud::{LayerId, Point, PointCloud, PointMode};
 pub use coords::Horizon;
 pub use data::{Catalog, Constellation, DataError, Dso, DsoKind, Star};
 pub use scene::{ViewScale, layer_alpha, star_mag_limit};
-pub use sim::SimClock;
+pub use sim::{SimClock, format_utc};
 pub use solar::{BodyDef, BodyKind, Provenance, SolarSystem};
 pub use world::{Cosmos, Entry, Info, ObjectRef};

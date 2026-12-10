@@ -12,6 +12,8 @@ egui = { workspace = true, features = ["default_fonts"] }
 focus-core.workspace = true
 focus-ascii.workspace = true
 focus-config.workspace = true
+focus-cosmos.workspace = true
+glam.workspace = true
 focus-renderer.workspace = true
 tracing.workspace = true
 

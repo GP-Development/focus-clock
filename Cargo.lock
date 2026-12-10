@@ -777,7 +777,9 @@ dependencies = [
  "focus-ascii",
  "focus-config",
  "focus-core",
+ "focus-cosmos",
  "focus-renderer",
+ "glam",
  "tracing",
 ]
 

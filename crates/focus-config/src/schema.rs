@@ -314,6 +314,63 @@ impl Default for LocationConfig {
     }
 }
 
+/// `[stars.online]` — the optional online data layer (M8, ADR-0014). **Off by default**, and it only has any effect in a
+/// build compiled with the `online` cargo feature; the default build contains no networking code at all.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StarsOnlineConfig {
+    /// Master switch. `false` (default) means nothing ever leaves the machine.
+    pub enabled: bool,
+    /// Fetch authoritative small-body orbital elements (JPL Small-Body Database).
+    pub small_bodies: bool,
+    /// Fetch the NASA Exoplanet Archive host-star list.
+    pub exoplanets: bool,
+}
+
+impl Default for StarsOnlineConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            small_bodies: true,
+            exoplanets: true,
+        }
+    }
+}
+
+/// `[stars]` — the STARS page (M8, ADR-0013): which overlays are on and how bright the stars are drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StarsConfig {
+    /// Constellation stick figures.
+    pub constellations: bool,
+    /// Names of stars, planets and deep-sky objects.
+    pub labels: bool,
+    /// Altitude/azimuth (or RA/Dec) grid in the sky view.
+    pub grid: bool,
+    /// Planet and moon orbit paths in the Solar System view.
+    pub orbits: bool,
+    /// Deep-sky objects (nebulae, clusters, galaxies) in the sky view.
+    pub deep_sky: bool,
+    /// Star brightness multiplier, `0.2..=3`.
+    pub brightness: f64,
+    /// Optional online data (off by default).
+    pub online: StarsOnlineConfig,
+}
+
+impl Default for StarsConfig {
+    fn default() -> Self {
+        Self {
+            constellations: true,
+            labels: true,
+            grid: false,
+            orbits: true,
+            deep_sky: true,
+            brightness: 1.0,
+            online: StarsOnlineConfig::default(),
+        }
+    }
+}
+
 /// Most world-clock entries kept.
 pub const MAX_WORLD_ZONES: usize = 12;
 /// Most timer presets kept.
@@ -468,6 +525,8 @@ pub struct AppConfig {
     pub world: WorldConfig,
     /// Observer location for the SKY page (M7).
     pub location: LocationConfig,
+    /// STARS page (M8).
+    pub stars: StarsConfig,
     /// Timers section.
     pub timers: TimersConfig,
     /// Focus mode section.
@@ -489,6 +548,7 @@ impl Default for AppConfig {
             layout: LayoutConfig::default(),
             world: WorldConfig::default(),
             location: LocationConfig::default(),
+            stars: StarsConfig::default(),
             timers: TimersConfig::default(),
             focus: FocusConfig::default(),
         }
@@ -505,7 +565,7 @@ pub struct Correction {
 }
 
 /// Top-level keys this build understands (others are ignored, for forward compatibility).
-const KNOWN_KEYS: [&str; 14] = [
+const KNOWN_KEYS: [&str; 15] = [
     "schema_version",
     "theme",
     "display",
@@ -518,6 +578,7 @@ const KNOWN_KEYS: [&str; 14] = [
     "layout",
     "world",
     "location",
+    "stars",
     "timers",
     "focus",
 ];
@@ -567,6 +628,7 @@ impl AppConfig {
         cfg.layout = section(&table, "layout", &mut corrections);
         cfg.world = section(&table, "world", &mut corrections);
         cfg.location = section(&table, "location", &mut corrections);
+        cfg.stars = section(&table, "stars", &mut corrections);
         cfg.timers = section(&table, "timers", &mut corrections);
         cfg.focus = section(&table, "focus", &mut corrections);
 
@@ -711,6 +773,14 @@ impl AppConfig {
         self.layout.validate(&mut out);
         validate_world(&mut self.world, &mut out);
         validate_location(&mut self.location, &mut out);
+        clamp(
+            &mut self.stars.brightness,
+            0.2,
+            3.0,
+            StarsConfig::default().brightness,
+            "stars.brightness",
+            &mut out,
+        );
         validate_timers(&mut self.timers, &mut out);
         validate_focus(&mut self.focus, &mut out);
         out
@@ -1126,6 +1196,56 @@ mod tests {
         let (cfg, _) =
             AppConfig::from_toml_str("[location]\nenabled = true\nlatitude = \"north\"\n").unwrap();
         assert!(!cfg.location.enabled);
+    }
+
+    #[test]
+    fn stars_section_defaults_are_offline_and_round_trip() {
+        let d = AppConfig::default();
+        assert!(
+            !d.stars.online.enabled,
+            "online data is off by default (ADR-0014)"
+        );
+        assert!(d.stars.constellations && d.stars.labels && d.stars.orbits && d.stars.deep_sky);
+        let cfg = AppConfig {
+            stars: StarsConfig {
+                grid: true,
+                brightness: 1.7,
+                online: StarsOnlineConfig {
+                    enabled: true,
+                    small_bodies: false,
+                    exoplanets: true,
+                },
+                ..StarsConfig::default()
+            },
+            ..AppConfig::default()
+        };
+        let back = AppConfig::from_toml_str(&cfg.to_toml_string().unwrap())
+            .unwrap()
+            .0;
+        assert_eq!(back.stars, cfg.stars);
+    }
+
+    #[test]
+    fn stars_brightness_is_clamped_and_bad_types_fall_back() {
+        let (cfg, corr) = AppConfig::from_toml_str("[stars]\nbrightness = 99.0\n").unwrap();
+        assert_eq!(cfg.stars.brightness, 3.0);
+        assert!(corr.iter().any(|c| c.field == "stars.brightness"));
+        let (cfg, _) = AppConfig::from_toml_str("[stars]\nbrightness = nan\n").unwrap();
+        assert!(cfg.stars.brightness.is_finite());
+        let (cfg, corr) =
+            AppConfig::from_toml_str("[stars]\nbrightness = \"bright\"\nlabels = false\n").unwrap();
+        assert_eq!(
+            cfg.stars,
+            StarsConfig::default(),
+            "a wrongly typed section is reset as a whole"
+        );
+        assert!(!corr.is_empty());
+        let (cfg, _) =
+            AppConfig::from_toml_str("[stars.online]\nenabled = \"yes please\"\n").unwrap();
+        assert!(
+            !cfg.stars.online.enabled,
+            "garbage never enables the network"
+        );
     }
 
     #[test]

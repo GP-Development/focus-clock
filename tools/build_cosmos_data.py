@@ -9,7 +9,7 @@ Security: every input is verified against a pinned SHA-256 *before* it is parsed
 allow-listed hosts below over HTTPS with a size cap; no input is ever executed. The output is a flat, checksummed binary
 (format: crates/focus-cosmos/src/data.rs) that the application parses with bounds checks.
 """
-import argparse, csv, hashlib, json, math, os, struct, sys, urllib.request, zlib
+import argparse, csv, hashlib, json, math, os, re, struct, sys, urllib.request, zlib
 
 RAW = "https://raw.githubusercontent.com"
 SOURCES = {  # name -> (url, sha256, max bytes)
@@ -27,6 +27,7 @@ SOURCES = {  # name -> (url, sha256, max bytes)
 MAG_LIMIT = 7.5       # include every star at least this bright ...
 DIST_LIMIT_PC = 100.0  # ... and every star this close
 DSO_MAG_LIMIT = 9.5
+DSO_DESIG = re.compile(r"^(M|NGC|IC|C|Cr|Mel|Col)\s*\d+", re.I)
 SPECT = "OBAFGKM"
 GREEK = {"Alp": "α", "Bet": "β", "Gam": "γ", "Del": "δ", "Eps": "ε", "Zet": "ζ", "Eta": "η", "The": "θ", "Iot": "ι",
          "Kap": "κ", "Lam": "λ", "Mu": "μ", "Nu": "ν", "Xi": "ξ", "Omi": "ο", "Pi": "π", "Rho": "ρ", "Sig": "σ",
@@ -138,6 +139,8 @@ def build_dsos(src):
         lon, lat = f["geometry"]["coordinates"]
         dim = num(str(p.get("dim", "")).split("x")[0]) or 0.0
         desig = clean(p.get("desig", f["id"]), 16)
+        if not DSO_DESIG.match(desig):
+            continue  # drop LDN/vdB/Sh2 etc. catalogue clutter; keep Messier/NGC/IC/Caldwell-style
         common = names.get(f["id"], {}).get("name") or names.get(desig, {}).get("name")
         label = clean(desig + (" " + common if common else ""), 40)
         keep.append((mag, DSO_TYPES[t], lon % 360.0, lat, dim, label))

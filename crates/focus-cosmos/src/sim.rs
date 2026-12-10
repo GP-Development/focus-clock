@@ -125,6 +125,33 @@ impl SimClock {
     }
 }
 
+/// `2026-12-10 15:04:05 UTC` for a Unix time (proleptic Gregorian, astronomical year numbering: year 0 exists, negative
+/// years are before it). Pure integer calendar maths (Hinnant's `civil_from_days`); non-finite input reads as `—`.
+#[must_use]
+pub fn format_utc(unix_s: f64) -> String {
+    if !unix_s.is_finite() || unix_s.abs() > MAX_ABS_UNIX_S * 2.0 {
+        return "—".to_owned();
+    }
+    let secs = unix_s.floor() as i64;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC",
+        rem / 3_600,
+        rem % 3_600 / 60,
+        rem % 60
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,6 +217,26 @@ mod tests {
             c.update(0.0, 0.5);
         }
         assert!(c.unix_s <= MAX_ABS_UNIX_S);
+    }
+
+    #[test]
+    fn utc_formatting_matches_known_instants() {
+        assert_eq!(format_utc(0.0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(
+            format_utc(946_728_000.0),
+            "2000-01-01 12:00:00 UTC",
+            "J2000.0"
+        );
+        assert_eq!(
+            format_utc(1_709_164_800.0),
+            "2024-02-29 00:00:00 UTC",
+            "leap day"
+        );
+        assert_eq!(format_utc(-1.0), "1969-12-31 23:59:59 UTC");
+        assert_eq!(format_utc(1_765_379_045.0), "2025-12-10 15:04:05 UTC");
+        assert_eq!(format_utc(-62_167_219_200.0), "0000-01-01 00:00:00 UTC");
+        assert_eq!(format_utc(f64::NAN), "—");
+        assert_eq!(format_utc(f64::INFINITY), "—");
     }
 
     #[test]
